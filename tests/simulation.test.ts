@@ -86,13 +86,21 @@ describe('Pathogenesis simulation', () => {
       .toContain('respiratory-cascade');
   });
 
-  it('supports Patient Zero picking mode and deterministic planting', () => {
-    const picking = createGame(seeds, 'bacterium', 'normal', 42, 'pick', 'Aether-7');
-    expect(picking.status).toBe('picking');
-    expect(picking.totalInfected).toBe(0);
-    expect(picking.customName).toBe('Aether-7');
+  it('supports Patient Zero picking mode with randomized defaults and manual override', () => {
+    const firstPick = createGame(seeds, 'bacterium', 'normal', 42, 'pick', 'Aether-7');
+    expect(firstPick.status).toBe('picking');
+    expect(firstPick.totalInfected).toBe(0);
+    expect(firstPick.customName).toBe('Aether-7');
+    expect(firstPick.selectedCountry).toBeTruthy();
 
-    const started = plantPatientZero(picking, '156');
+    const defaultSelections = new Set(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
+        (seed) => createGame(worldSeeds, 'bacterium', 'normal', seed, 'pick').selectedCountry,
+      ),
+    );
+    expect(defaultSelections.size).toBeGreaterThan(1);
+
+    const started = plantPatientZero(firstPick, '156');
     expect(started.status).toBe('running');
     expect(started.countries['156']?.infected).toBeGreaterThan(0);
     expect(started.infectedCountries).toBe(1);

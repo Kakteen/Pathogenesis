@@ -290,12 +290,14 @@ export const App = () => {
   const isUnlocked = (id: string): boolean =>
     settings.unlockAll || progression.unlockedPathogens.includes(id);
 
+  const nextRunSeed = (): number => ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
+
   const startNew = (): void => {
     soundscape.unlock();
     setNewlyUnlocked(null);
     seenEventsRef.current.clear();
     setNewsPopups([]);
-    const state = createGame(worldSeeds, pathogenId, difficulty, Math.floor(Date.now() / 1000), 'pick', customName);
+    const state = createGame(worldSeeds, pathogenId, difficulty, nextRunSeed(), 'pick', customName);
     const firstBriefing = localStorage.getItem(tutorialKey) !== 'true';
     setGame(state);
     setModal('none');
@@ -331,6 +333,16 @@ export const App = () => {
     soundscape.evolve();
     haptic(settings, 24);
     setGame((current) => (current ? plantPatientZero(current, current.selectedCountry) : current));
+  };
+
+  const randomizeOrigin = (): void => {
+    setGame((current) => {
+      if (!current || current.status !== 'picking') return current;
+      const candidates = worldSeeds.filter((country) => country.id !== current.selectedCountry);
+      const pool = candidates.length > 0 ? candidates : worldSeeds;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      return pick ? { ...current, selectedCountry: pick.id } : current;
+    });
   };
 
   const handleCollectBubble = (bubble: MapBubble): void => {
@@ -684,7 +696,7 @@ export const App = () => {
             {game.status === 'picking' && selectedCountry && (
               <div class="origin-picker-card" role="region" aria-label="Select Patient Zero">
                 <div>
-                  <span class="eyebrow">SELECT PATIENT ZERO</span>
+                  <span class="eyebrow">PATIENT ZERO · TAP MAP TO CHANGE</span>
                   <h3>{selectedCountry.name}</h3>
                   <p>
                     {formatNumber(selectedCountry.population)} pop · {climateLabel(selectedCountry)} ·{' '}
@@ -692,10 +704,20 @@ export const App = () => {
                     {selectedCountry.hasSeaport ? '⚓ Seaport' : 'Landlocked'}
                   </p>
                 </div>
-                <button class="primary-button origin-confirm" onClick={handlePlantOrigin}>
-                  <span>{en.plantPatientZero}</span>
-                  <span>↗</span>
-                </button>
+                <div class="origin-picker-actions">
+                  <button
+                    type="button"
+                    class="origin-reroll"
+                    onClick={randomizeOrigin}
+                    aria-label="Pick another random country"
+                  >
+                    ↻ Random
+                  </button>
+                  <button class="primary-button origin-confirm" onClick={handlePlantOrigin}>
+                    <span>{en.plantPatientZero}</span>
+                    <span>↗</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -987,7 +1009,7 @@ export const App = () => {
             setNewlyUnlocked(null);
             seenEventsRef.current.clear();
             setNewsPopups([]);
-            setGame(createGame(worldSeeds, game.pathogenId, game.difficulty, Math.floor(Date.now() / 1000), 'pick', game.customName));
+            setGame(createGame(worldSeeds, game.pathogenId, game.difficulty, nextRunSeed(), 'pick', game.customName));
           }}
           close={() => {
             setResume(null);

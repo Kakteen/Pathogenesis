@@ -91,6 +91,12 @@ export const computePathogenStats = (
   };
 };
 
+export const pickDefaultSpawnCountry = (seeds: CountrySeed[], seed: number): CountrySeed | undefined => {
+  if (seeds.length === 0) return undefined;
+  const index = Math.floor(stableRandom(seed, 0, 'patient-zero-default') * seeds.length);
+  return seeds[index] ?? seeds[0];
+};
+
 export const createGame = (
   seeds: CountrySeed[],
   pathogenId: string,
@@ -116,10 +122,9 @@ export const createGame = (
     };
   }
   const totalPopulation = seeds.reduce((sum, country) => sum + country.population, 0);
-  const defaultPreview =
-    seeds.find((c) => c.name === 'India') ?? seeds.find((c) => c.name === 'Brazil') ?? seeds[0];
+  const defaultPreview = pickDefaultSpawnCountry(seeds, seed) ?? seeds[0];
   const picking = startCountryId === 'pick';
-  const name = (customName?.trim() || pathogen.name).slice(0, 24);
+  const name = (customName?.trim() || pathogen.name).slice(0, 28);
 
   const baseState: GameState = {
     seed,
