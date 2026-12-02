@@ -1,0 +1,1084 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Logo } from './Logo';
+import { MapCanvas, type MapControls } from './MapCanvas';
+import { PathogenMark, SettingsMark } from './Glyphs';
+import { EvolutionModal } from './EvolutionModal';
+import { WorldIntelModal } from './WorldIntelModal';
+import { soundscape } from './audio';
+import { climateLabel, formatNumber, percent, wealthLabel } from './format';
+import { themeById, themes, type ColorTheme } from './themes';
+import { bioNames, pathogens, pathogenById } from '../data/pathogens';
+import { en } from '../data/strings';
+import { worldSeeds, type MapCountry } from '../map/world';
+import {
+  advanceDay,
+  buyTrait,
+  calculateScore,
+  collectBubble,
+  countryHealthyCount,
+  countryInfectedCount,
+  createGame,
+  defaultProgression,
+  devolveTrait,
+  nextPathogenToUnlock,
+  plantPatientZero,
+} from '../sim/simulation';
+import type { Difficulty, GameEvent, GameState, MapBubble, ProgressionRecord } from '../sim/types';
+
+type NewsPopup = GameEvent & { key: string };
+const eventKey = (ev: GameEvent): string => `${ev.day}|${ev.title}|${ev.detail}`;
+
+type Settings = { muted: boolean; music: boolean; haptics: boolean; colorblind: boolean; unlockAll: boolean; theme: ColorTheme };
+type ModalKind = 'none' | 'evolution' | 'intel' | 'preferences';
+type MobileDrawer = 'none' | 'region' | 'overview';
+
+const settingKey = 'pathogenesis.settings.v2';
+const saveKey = 'pathogenesis.save.v2';
+const progressKey = 'pathogenesis.progress.v1';
+const tutorialKey = 'pathogenesis.briefing.seen.v2';
+
+const defaultSettings: Settings = { muted: false, music: false, haptics: true, colorblind: false, unlockAll: false, theme: 'verdant' };
+
+const readJson = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<T>) } : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const readSavedGame = (): GameState | null => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(saveKey) ?? 'null') as GameState | null;
+    return saved && (saved.status === 'running' || saved.status === 'picking') && saved.countries ? saved : null;
+  } catch {
+    return null;
+  }
+};
+
+const goalProgress = (state: GameState): number =>
+  Math.min(100, (state.totalDeaths / Math.max(1, state.totalPopulation * 0.994)) * 100);
+
+const haptic = (settings: Settings, ms = 16): void => {
+  if (settings.haptics && 'vibrate' in navigator) navigator.vibrate?.(ms);
+};
+
+export const App = () => {
+  const [settings, setSettings] = useState<Settings>(() => readJson(settingKey, defaultSettings));
+  const [progression, setProgression] = useState<ProgressionRecord>(() => readJson(progressKey, defaultProgression()));
+  const [game, setGame] = useState<GameState | null>(null);
+  const [resume, setResume] = useState<GameState | null>(() => readSavedGame());
+  const [pathogenId, setPathogenId] = useState('bacterium');
+  const [customName, setCustomName] = useState('PX-19');
+  const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [showTutorial, setShowTutorial] = useState(false);
+  const [modal, setModal] = useState<ModalKind>('none');
+  const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>('none');
+  const [newlyUnlocked, setNewlyUnlocked] = useState<string | null>(null);
+  const [newsPopups, setNewsPopups] = useState<NewsPopup[]>([]);
+
+  const mapControlsRef = useRef<MapControls | null>(null);
+  const gameRef = useRef<GameState | null>(null);
+  gameRef.current = game;
+  const handledEndRef = useRef(false);
+  const seenEventsRef = useRef<Set<string>>(new Set());
+
+  const pathogen = pathogenById(game?.pathogenId ?? pathogenId);
+  const selectedCountry = game ? game.countries[game.selectedCountry] : undefined;
+  const globalCoverage = game ? game.totalInfected / Math.max(1, game.totalPopulation) : 0;
+  const livingPopulation = game ? Math.max(0, game.totalPopulation - game.totalDeaths) : 0;
+  const healthyTotal = game ? Math.max(0, livingPopulation - game.totalInfected) : 0;
+  const progress = game ? goalProgress(game) : 0;
+
+  useEffect(() => {
+    localStorage.setItem(settingKey, JSON.stringify(settings));
+    soundscape.configure(settings);
+    document.documentElement.dataset.theme = settings.theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeById(settings.theme).bgHex);
+  }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem(progressKey, JSON.stringify(progression));
+  }, [progression]);
+
+  useEffect(() => {
+    if (!game || game.status !== 'running' || game.speed === 0) return;
+    const interval = Math.round(1000 / Math.max(1, game.speed));
+    const timer = window.setInterval(() => {
+      setGame((current) => {
+        if (!current) return current;
+        const next = advanceDay(current);
+        if (!current.discovered && next.discovered) soundscape.alert();
+        if (current.status === 'running' && next.status === 'won') soundscape.victory();
+        if (current.status === 'running' && next.status === 'lost') soundscape.defeat();
+        return next;
+      });
+    }, interval);
+    return () => window.clearInterval(timer);
+  }, [game?.speed, game?.status]);
+
+  // Keyboard shortcuts for desktop convenience
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!gameRef.current) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Escape') {
+        setModal('none');
+        return;
+      }
+      if (e.key === ' ') {
+        e.preventDefault();
+        setGame((cur) => (cur && cur.status === 'running' ? { ...cur, speed: cur.speed === 0 ? 1 : 0 } : cur));
+      } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+        const s = Number(e.key) as 1 | 2 | 3;
+        setGame((cur) => (cur && cur.status === 'running' ? { ...cur, speed: s } : cur));
+      } else if (e.key.toLowerCase() === 'e' && gameRef.current.status === 'running') {
+        setModal((cur) => (cur === 'evolution' ? 'none' : 'evolution'));
+      } else if (e.key.toLowerCase() === 'w' && gameRef.current.status === 'running') {
+        setModal((cur) => (cur === 'intel' ? 'none' : 'intel'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Save active run periodically
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = gameRef.current;
+      if (!current) return;
+      if (current.status === 'running' || current.status === 'picking') {
+        localStorage.setItem(saveKey, JSON.stringify(current));
+        setResume(current);
+      } else {
+        localStorage.removeItem(saveKey);
+        setResume(null);
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Record win/loss progression once per completed run
+  useEffect(() => {
+    if (!game || (game.status !== 'won' && game.status !== 'lost')) {
+      handledEndRef.current = false;
+      return;
+    }
+    if (handledEndRef.current) return;
+    handledEndRef.current = true;
+    localStorage.removeItem(saveKey);
+    setResume(null);
+
+    if (game.status === 'won') {
+      const { score, stars } = calculateScore(game);
+      const nextUnlock = nextPathogenToUnlock(game.pathogenId);
+      setProgression((prev) => {
+        const alreadyUnlocked = prev.unlockedPathogens.includes(nextUnlock ?? '');
+        if (nextUnlock && !alreadyUnlocked) setNewlyUnlocked(nextUnlock);
+        const existingBest = prev.bestByPathogen[game.pathogenId];
+        return {
+          ...prev,
+          gamesPlayed: prev.gamesPlayed + 1,
+          gamesWon: prev.gamesWon + 1,
+          unlockedPathogens:
+            nextUnlock && !alreadyUnlocked ? [...prev.unlockedPathogens, nextUnlock] : prev.unlockedPathogens,
+          bestByPathogen: {
+            ...prev.bestByPathogen,
+            [game.pathogenId]:
+              !existingBest || score > existingBest.score
+                ? { stars, score, difficulty: game.difficulty, days: game.day }
+                : existingBest,
+          },
+        };
+      });
+    } else {
+      setProgression((prev) => ({ ...prev, gamesPlayed: prev.gamesPlayed + 1 }));
+    }
+  }, [game?.status]);
+
+  useEffect(() => {
+    if (!game) {
+      seenEventsRef.current.clear();
+      setNewsPopups([]);
+      return;
+    }
+    const fresh: NewsPopup[] = [];
+    for (const ev of game.events) {
+      const key = eventKey(ev);
+      if (!seenEventsRef.current.has(key)) {
+        seenEventsRef.current.add(key);
+        fresh.push({ ...ev, key });
+      }
+    }
+    if (fresh.length > 0) {
+      setNewsPopups((prev) => [...fresh, ...prev].slice(0, 2));
+    }
+  }, [game?.events]);
+
+  const dismissNewsPopup = (key: string): void =>
+    setNewsPopups((prev) => prev.filter((item) => item.key !== key));
+
+  const isUnlocked = (id: string): boolean =>
+    settings.unlockAll || progression.unlockedPathogens.includes(id);
+
+  const startNew = (): void => {
+    soundscape.unlock();
+    setNewlyUnlocked(null);
+    seenEventsRef.current.clear();
+    setNewsPopups([]);
+    const state = createGame(worldSeeds, pathogenId, difficulty, Math.floor(Date.now() / 1000), 'pick', customName);
+    const firstBriefing = localStorage.getItem(tutorialKey) !== 'true';
+    setGame(state);
+    setModal('none');
+    setMobileDrawer('none');
+    setShowTutorial(firstBriefing);
+  };
+
+  const resumeGame = (): void => {
+    soundscape.unlock();
+    if (!resume) return;
+    setNewlyUnlocked(null);
+    seenEventsRef.current = new Set(resume.events.map(eventKey));
+    setNewsPopups([]);
+    setGame({ ...resume, speed: resume.status === 'picking' ? 0 : 1 });
+    setModal('none');
+    setMobileDrawer('none');
+  };
+
+  const endBriefing = (): void => {
+    localStorage.setItem(tutorialKey, 'true');
+    setShowTutorial(false);
+  };
+
+  const selectCountry = (country: MapCountry): void => {
+    setGame((current) => (current ? { ...current, selectedCountry: country.id } : current));
+    if (gameRef.current?.status === 'running') {
+      setMobileDrawer('region');
+    }
+  };
+
+  const handlePlantOrigin = (): void => {
+    if (!game || game.status !== 'picking' || !game.selectedCountry) return;
+    soundscape.evolve();
+    haptic(settings, 24);
+    setGame((current) => (current ? plantPatientZero(current, current.selectedCountry) : current));
+  };
+
+  const handleCollectBubble = (bubble: MapBubble): void => {
+    setGame((current) => (current ? collectBubble(current, bubble.id) : current));
+    if (bubble.kind === 'cure') soundscape.curePop();
+    else soundscape.pop();
+    haptic(settings);
+  };
+
+  const handleBuy = (traitId: string): void => {
+    soundscape.unlock();
+    setGame((current) => {
+      if (!current) return current;
+      const next = buyTrait(current, traitId);
+      if (next !== current) {
+        soundscape.evolve();
+        haptic(settings);
+      }
+      return next;
+    });
+  };
+
+  const handleDevolve = (traitId: string): void => {
+    soundscape.unlock();
+    setGame((current) => {
+      if (!current) return current;
+      const next = devolveTrait(current, traitId);
+      if (next !== current) {
+        soundscape.devolve();
+        haptic(settings);
+      }
+      return next;
+    });
+  };
+
+  const randomizeName = (): void => {
+    const others = bioNames.filter((n) => n !== customName);
+    const pick = others[Math.floor(Math.random() * others.length)] ?? bioNames[0]!;
+    setCustomName(pick);
+  };
+
+  const updateSetting = (key: keyof Settings): void =>
+    setSettings((current) => ({ ...current, [key]: !current[key] }));
+
+  const themeMeta = themeById(settings.theme);
+  const activeColor = settings.colorblind
+    ? '#75caff'
+    : settings.theme !== 'verdant' || pathogen.id === 'bacterium'
+      ? themeMeta.swatch
+      : pathogen.color;
+
+  if (!game) {
+    const chosenUnlocked = isUnlocked(pathogenId);
+    return (
+      <main class="home-screen">
+        <div class="home-glow home-glow-a" />
+        <div class="home-glow home-glow-b" />
+        <header class="home-top">
+          <Logo small />
+          <button class="icon-button" onClick={() => setModal('preferences')} aria-label="Open preferences">
+            <SettingsMark />
+          </button>
+        </header>
+
+        <div class="home-content">
+          <div class="hero-copy">
+            <p class="eyebrow">
+              <span class="pulse-dot" /> BIOLOGICAL STRATEGY SIMULATION
+            </p>
+            <h1>
+              Design a life.
+              <br />
+              <span>Change the world.</span>
+            </h1>
+            <p class="hero-description">
+              Select a pathogen, plant Patient Zero anywhere on Earth, evolve transmissions, symptoms, and resistances,
+              and outmaneuver humanity&apos;s global cure effort.
+            </p>
+            <div class="hero-meta">
+              <span>◷ &nbsp;Real-time 1× / 2× / 3×</span>
+              <span>⌖ &nbsp;Pick Patient Zero anywhere</span>
+              <span>◎ &nbsp;6 distinct pathogen strains</span>
+            </div>
+          </div>
+
+          <section class="culture-select" aria-labelledby="culture-title">
+            <div class="select-heading">
+              <div>
+                <p class="eyebrow">CHOOSE YOUR PATHOGEN</p>
+                <h2 id="culture-title">Configure your outbreak</h2>
+              </div>
+              <span class="selection-count">
+                {progression.gamesWon > 0 ? `${progression.gamesWon} wins` : `${pathogens.length} strains`}
+              </span>
+            </div>
+
+            <div class="pathogen-grid">
+              {pathogens.map((item, index) => {
+                const unlocked = isUnlocked(item.id);
+                const best = progression.bestByPathogen[item.id];
+                const itemColor = settings.theme !== 'verdant' || item.id === 'bacterium' ? themeMeta.swatch : item.color;
+                return (
+                  <button
+                    key={item.id}
+                    class={`pathogen-card ${pathogenId === item.id ? 'chosen' : ''} ${!unlocked ? 'locked-strain' : ''}`}
+                    onClick={() => setPathogenId(item.id)}
+                    aria-pressed={pathogenId === item.id}
+                    style={{ borderColor: pathogenId === item.id ? itemColor : undefined }}
+                  >
+                    <span class="strain-orb" style={{ color: unlocked ? itemColor : 'var(--faint)' }}>
+                      <PathogenMark id={item.id} />
+                    </span>
+                    <span class="strain-copy">
+                      <span class="strain-name">
+                        {item.name} {!unlocked && '🔒'}
+                      </span>
+                      <span class="strain-kind">
+                        {best ? '★'.repeat(best.stars) + '☆'.repeat(5 - best.stars) : item.signature}
+                      </span>
+                    </span>
+                    <span class="strain-index">0{index + 1}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div class="strain-note">
+              <span
+                class="note-marker"
+                style={{
+                  backgroundColor:
+                    settings.theme !== 'verdant' || pathogen.id === 'bacterium' ? themeMeta.swatch : pathogen.color,
+                }}
+              />
+              <div>
+                <strong>
+                  {pathogen.name} · {pathogen.classification}
+                </strong>
+                <p>{chosenUnlocked ? pathogen.mechanicSummary : `Locked — ${pathogen.unlockRequirement} (or enable Sandbox in Preferences).`}</p>
+              </div>
+            </div>
+
+            <div class="name-row">
+              <label for="strain-name-input" class="eyebrow">
+                STRAIN DESIGNATION
+              </label>
+              <div class="name-input-wrap">
+                <input
+                  id="strain-name-input"
+                  type="text"
+                  maxLength={24}
+                  value={customName}
+                  onInput={(e) => setCustomName((e.target as HTMLInputElement).value)}
+                  placeholder={pathogen.name}
+                />
+                <button type="button" class="dice-button" onClick={randomizeName} aria-label="Randomize pathogen name">
+                  ↻
+                </button>
+              </div>
+            </div>
+
+            <div class="difficulty-row">
+              <span class="eyebrow">DIFFICULTY</span>
+              <div class="segmented">
+                {(['casual', 'normal', 'brutal'] as const).map((level) => (
+                  <button
+                    key={level}
+                    class={difficulty === level ? 'active' : ''}
+                    onClick={() => setDifficulty(level)}
+                    aria-pressed={difficulty === level}
+                  >
+                    {level}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button class="primary-button begin-button" disabled={!chosenUnlocked} onClick={startNew}>
+              <span>{chosenUnlocked ? en.play : 'Strain Locked'}</span>
+              <span class="button-arrow">↗</span>
+            </button>
+
+            {resume && (
+              <button class="resume-button" onClick={resumeGame}>
+                Continue {resume.customName} · Day {resume.day}
+              </button>
+            )}
+          </section>
+        </div>
+
+        <footer class="home-footer">
+          <span>PATHOGENESIS / BIOLOGICAL STRATEGY</span>
+          <span>TOUCH-FIRST · OFFLINE READY</span>
+        </footer>
+
+        {modal === 'preferences' && (
+          <PreferencesModal settings={settings} close={() => setModal('none')} toggle={updateSetting} setTheme={(theme) => setSettings((current) => ({ ...current, theme }))} />
+        )}
+      </main>
+    );
+  }
+
+  const latestEvent = game.events[0];
+  const latestTitle = latestEvent?.title ?? 'The culture is taking hold';
+  const latestDetail = latestEvent?.detail ?? 'Tap any country to inspect its transit and climate.';
+
+  return (
+    <main class="game-shell">
+      <header class="game-header">
+        <Logo small />
+        <div class="game-title-block">
+          <span class="run-label">{pathogen.name.toUpperCase()}</span>
+          <strong>{game.customName}</strong>
+        </div>
+
+        <button class="header-ticker" onClick={() => setModal('intel')} title="Open World Intel & News">
+          <span class="status-pulse" />
+          <span class="ticker-text">
+            {game.status === 'picking'
+              ? 'SELECT PATIENT ZERO ON THE MAP'
+              : `${latestTitle} — ${latestDetail}`}
+          </span>
+        </button>
+
+        <div class="day-counter">
+          <span>DAY</span>
+          <strong>{String(game.day).padStart(3, '0')}</strong>
+        </div>
+        <button class="icon-button header-settings" onClick={() => setModal('preferences')} aria-label="Open preferences">
+          <SettingsMark />
+        </button>
+      </header>
+
+      <div class="game-layout">
+        <aside class="left-rail">
+          <div class="rail-heading">
+            <div>
+              <span class="eyebrow">{en.objectives}</span>
+              <h2>{pathogen.winLabel}</h2>
+            </div>
+            <span class="goal-score">
+              {Math.round(progress)}
+              <small>%</small>
+            </span>
+          </div>
+          <p class="goal-description">{pathogen.winDescription}</p>
+          <div class="goal-track">
+            <span style={{ width: `${progress}%`, background: activeColor }} />
+          </div>
+
+          <div class="metric-grid">
+            <Metric label={en.infected} value={formatNumber(game.totalInfected)} detail={percent(globalCoverage * 100)} icon="◉" tone="infected" />
+            <Metric label={en.deaths} value={formatNumber(game.totalDeaths)} detail={percent((game.totalDeaths / Math.max(1, game.totalPopulation)) * 100)} icon="✣" tone="deaths" />
+            <Metric label={en.infectedCountries} value={`${game.infectedCountries} / ${Object.keys(game.countries).length}`} detail="NATIONS" icon="⌖" tone="countries" />
+            <Metric label={en.dna} value={Math.floor(game.dna).toString()} detail="AVAILABLE" icon="✳" tone="dna" />
+          </div>
+
+          <div class="research-card">
+            <div class="research-title">
+              <span>CURE PROGRESS</span>
+              <strong>{game.cure.toFixed(1)}%</strong>
+            </div>
+            <div class="research-track">
+              <span style={{ width: `${game.cure}%` }} />
+            </div>
+            <p>
+              {!game.discovered
+                ? 'Pathogen undetected by global surveillance.'
+                : game.cure < 30
+                  ? `Labs sequencing ${game.customName} (${game.cureSpeed.toFixed(2)}%/day).`
+                  : 'Urgent international vaccine drive underway.'}
+            </p>
+          </div>
+
+          <div class="awareness-card">
+            <div class="awareness-top">
+              <span>INF / SEV / LETH</span>
+              <strong>
+                {game.infectivity} / {game.severity} / {game.lethality}
+              </strong>
+            </div>
+            <div class="mini-bars">
+              <span style={{ width: `${game.infectivity}%`, background: 'var(--mint)' }} />
+              <span style={{ width: `${game.severity}%`, background: 'var(--amber)' }} />
+              <span style={{ width: `${game.lethality}%`, background: 'var(--danger)' }} />
+            </div>
+          </div>
+        </aside>
+
+        <section class="map-column" aria-label="World map strategy view">
+          <div class="map-stage">
+            <MapCanvas
+              state={game}
+              selectedId={game.selectedCountry}
+              pathogenColor={activeColor}
+              theme={settings.theme}
+              onSelect={selectCountry}
+              onBubble={handleCollectBubble}
+              onReady={(controls) => {
+                mapControlsRef.current = controls;
+              }}
+            />
+            <div class="map-vignette" />
+
+            {game.status === 'running' && newsPopups.length > 0 && (
+              <div class="news-popup-stack" role="region" aria-label="Breaking world news">
+                {newsPopups.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    class={`news-popup tone-${item.tone}`}
+                    onClick={() => dismissNewsPopup(item.key)}
+                    aria-label={`Dismiss news: ${item.title}. ${item.detail}`}
+                  >
+                    <div class="news-popup-top">
+                      <span class="news-popup-badge">
+                        <i class={`event-dot ${item.tone}`} />
+                        WORLD NEWS · DAY {item.day}
+                      </span>
+                      <span class="news-popup-dismiss">CLICK TO DISMISS ×</span>
+                    </div>
+                    <strong>{item.title}</strong>
+                    <p>{item.detail}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div class="map-zoom-controls" aria-label="Map zoom controls">
+              <button onClick={() => mapControlsRef.current?.zoomIn()} aria-label="Zoom in">
+                +
+              </button>
+              <button onClick={() => mapControlsRef.current?.zoomOut()} aria-label="Zoom out">
+                −
+              </button>
+              <button onClick={() => mapControlsRef.current?.resetView()} aria-label="Reset world view">
+                ⌖
+              </button>
+            </div>
+
+            {game.status === 'picking' && selectedCountry && (
+              <div class="origin-picker-card" role="region" aria-label="Select Patient Zero">
+                <div>
+                  <span class="eyebrow">SELECT PATIENT ZERO</span>
+                  <h3>{selectedCountry.name}</h3>
+                  <p>
+                    {formatNumber(selectedCountry.population)} pop · {climateLabel(selectedCountry)} ·{' '}
+                    {wealthLabel(selectedCountry.wealth)} · {selectedCountry.hasAirport ? '✈ Airport' : 'No airport'} ·{' '}
+                    {selectedCountry.hasSeaport ? '⚓ Seaport' : 'Landlocked'}
+                  </p>
+                </div>
+                <button class="primary-button origin-confirm" onClick={handlePlantOrigin}>
+                  <span>{en.plantPatientZero}</span>
+                  <span>↗</span>
+                </button>
+              </div>
+            )}
+
+            {game.bubbles.length > 0 && game.status === 'running' && (
+              <div class="signal-hint">
+                <span>✦</span> {game.bubbles.length} {game.bubbles.length === 1 ? 'bubble' : 'bubbles'} on map · tap to pop
+              </div>
+            )}
+
+            <div class="map-legend">
+              <span>
+                <i class="legend-dot legend-healthy" /> Healthy
+              </span>
+              <span>
+                <i class="legend-dot" style={{ backgroundColor: activeColor }} /> Infected
+              </span>
+              <span>
+                <i class="legend-dot legend-dead" /> Devastated
+              </span>
+            </div>
+          </div>
+
+          <div class="map-status">
+            <span class="status-pulse" /> {latestTitle} <span class="status-divider">/</span>
+            <span>{latestDetail}</span>
+          </div>
+        </section>
+
+        <aside class="right-rail">
+          <div class="region-card">
+            <div class="region-top">
+              <span class="eyebrow">SELECTED NATION</span>
+              <span class="region-marker">⌖</span>
+            </div>
+            <h2>{selectedCountry?.name ?? 'Select a nation'}</h2>
+            {selectedCountry ? (
+              <>
+                <p class="region-pop">
+                  POPULATION <strong>{formatNumber(selectedCountry.population)}</strong>
+                </p>
+                <div class="region-split-stats">
+                  <span>Healthy: {formatNumber(countryHealthyCount(selectedCountry))}</span>
+                  <span style={{ color: activeColor }}>Infected: {formatNumber(countryInfectedCount(selectedCountry))}</span>
+                  <span style={{ color: 'var(--danger)' }}>Dead: {formatNumber(selectedCountry.deaths)}</span>
+                </div>
+                <div class="region-infection">
+                  <div class="region-line">
+                    <span>Infection</span>
+                    <strong>{percent(selectedCountry.infected * 100)}</strong>
+                  </div>
+                  <div class="tiny-track">
+                    <span style={{ width: `${selectedCountry.infected * 100}%`, background: activeColor }} />
+                  </div>
+                </div>
+                <div class="region-infection">
+                  <div class="region-line">
+                    <span>Awareness</span>
+                    <strong>{percent(selectedCountry.awareness)}</strong>
+                  </div>
+                  <div class="tiny-track awareness">
+                    <span style={{ width: `${selectedCountry.awareness}%` }} />
+                  </div>
+                </div>
+                <div class="region-tags">
+                  <span>{climateLabel(selectedCountry)}</span>
+                  <span>{wealthLabel(selectedCountry.wealth)}</span>
+                </div>
+                <div class="region-flags">
+                  <span class={selectedCountry.bordersClosed ? 'closed-flag' : ''}>
+                    {selectedCountry.bordersClosed ? '⌑ Borders closed' : '↗ Borders open'}
+                  </span>
+                  <span class={selectedCountry.airportsClosed ? 'closed-flag' : ''}>
+                    {!selectedCountry.hasAirport ? 'No airport' : selectedCountry.airportsClosed ? '✈ Closed' : '✈ Open'}
+                  </span>
+                  <span class={selectedCountry.seaportsClosed ? 'closed-flag' : ''}>
+                    {!selectedCountry.hasSeaport ? 'Landlocked' : selectedCountry.seaportsClosed ? '⚓ Closed' : '⚓ Open'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p class="region-placeholder">Tap any country to inspect its transit, climate, and outbreak state.</p>
+            )}
+          </div>
+
+          <div class="news-card">
+            <div class="news-title">
+              <span>WORLD NEWS</span>
+              <span class="news-live">
+                <i /> LIVE
+              </span>
+            </div>
+            {game.events.length > 0 ? (
+              game.events.slice(0, 4).map((event, idx) => (
+                <div class="event-item" key={`${event.day}-${event.title}-${idx}`}>
+                  <span class={`event-dot ${event.tone}`} />
+                  <div>
+                    <p>
+                      {event.title}
+                      <time>DAY {event.day}</time>
+                    </p>
+                    <span>{event.detail}</span>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div class="empty-notes">
+                <span>◌</span>
+                <p>No major alerts yet.</p>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      <footer class="game-dock">
+        <div class="dock-left">
+          <button
+            class="home-link"
+            onClick={() => {
+              if (game.status === 'running' || game.status === 'picking') setResume(game);
+              setGame(null);
+            }}
+            aria-label="Return to title screen"
+          >
+            ⌂ <span>LAB</span>
+          </button>
+          <span class="dock-separator" />
+          <button
+            class={`play-control ${game.speed === 0 ? 'paused' : ''}`}
+            disabled={game.status !== 'running'}
+            onClick={() =>
+              setGame((current) => (current ? { ...current, speed: current.speed === 0 ? 1 : 0 } : current))
+            }
+            aria-label={game.speed === 0 ? en.resume : en.pause}
+          >
+            {game.speed === 0 ? '▶' : 'Ⅱ'}
+          </button>
+          <div class="speed-group" aria-label="Simulation speed">
+            {([1, 2, 3] as const).map((speed) => (
+              <button
+                key={speed}
+                disabled={game.status !== 'running'}
+                class={game.speed === speed ? 'selected' : ''}
+                onClick={() => setGame((current) => (current ? { ...current, speed } : current))}
+                aria-pressed={game.speed === speed}
+              >
+                {speed}×
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="dock-center">
+          <button
+            class={modal === 'evolution' ? 'active' : ''}
+            disabled={game.status === 'picking'}
+            onClick={() => setModal('evolution')}
+          >
+            ✳ <span>Disease</span>
+            <i>{Math.floor(game.dna)}</i>
+          </button>
+          <button
+            class={`mobile-only-btn ${mobileDrawer === 'region' ? 'active' : ''}`}
+            onClick={() => setMobileDrawer((cur) => (cur === 'region' ? 'none' : 'region'))}
+          >
+            ⌖ <span>Region</span>
+          </button>
+        </div>
+
+        <button
+          class={`dock-objective ${modal === 'intel' ? 'active' : ''}`}
+          onClick={() => setModal('intel')}
+          aria-label="Open World & Cure Intel"
+        >
+          <span class="dock-world-label">
+            ◌ WORLD · {game.discovered ? `CURE ${Math.floor(game.cure)}%` : `HEALTHY ${formatNumber(healthyTotal)}`}
+          </span>
+          <strong>{Math.round(progress)}%</strong>
+          <i style={{ width: `${game.discovered ? game.cure : progress}%`, background: game.discovered ? 'var(--amber)' : activeColor }} />
+        </button>
+      </footer>
+
+      {mobileDrawer === 'region' && selectedCountry && game.status === 'running' && (
+        <section class="mobile-sheet" aria-label="Selected country details">
+          <div class="sheet-handle" onClick={() => setMobileDrawer('none')} role="button" tabIndex={0} aria-label="Close region panel">
+            <span />
+          </div>
+          <div class="sheet-region">
+            <div class="region-top">
+              <span class="eyebrow">
+                {climateLabel(selectedCountry)} · {wealthLabel(selectedCountry.wealth)}
+              </span>
+              <button class="text-button" onClick={() => setMobileDrawer('none')}>
+                Close
+              </button>
+            </div>
+            <h2>{selectedCountry.name}</h2>
+            <p>
+              {formatNumber(countryHealthyCount(selectedCountry))} healthy ·{' '}
+              {formatNumber(countryInfectedCount(selectedCountry))} infected ·{' '}
+              {formatNumber(selectedCountry.deaths)} dead
+            </p>
+            <div class="region-flags">
+              <span>{selectedCountry.bordersClosed ? '⌑ Borders closed' : '↗ Borders open'}</span>
+              <span>
+                {!selectedCountry.hasAirport ? 'No airport' : selectedCountry.airportsClosed ? '✈ Closed' : '✈ Open'}
+              </span>
+              <span>
+                {!selectedCountry.hasSeaport ? 'Landlocked' : selectedCountry.seaportsClosed ? '⚓ Closed' : '⚓ Open'}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {modal === 'evolution' && (
+        <EvolutionModal
+          game={game}
+          activeColor={activeColor}
+          onBuy={handleBuy}
+          onDevolve={handleDevolve}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {modal === 'intel' && (
+        <WorldIntelModal
+          game={game}
+          activeColor={activeColor}
+          onFocusCountry={(id) => {
+            setGame((cur) => (cur ? { ...cur, selectedCountry: id } : cur));
+            mapControlsRef.current?.focusCountry(id);
+          }}
+          onClose={() => setModal('none')}
+        />
+      )}
+
+      {showTutorial && (
+        <div class="modal-backdrop">
+          <section class="briefing-modal" role="dialog" aria-modal="true" aria-labelledby="briefing-title">
+            <div class="briefing-icon">✣</div>
+            <span class="eyebrow">OUTBREAK BRIEFING</span>
+            <h2 id="briefing-title">{en.tutorialTitle}</h2>
+            <p>{en.tutorialBody}</p>
+            <div class="briefing-steps">
+              <span>
+                <i>01</i> Tap a country to plant Patient Zero
+              </span>
+              <span>
+                <i>02</i> Pop Bio/DNA/Cure bubbles & evolve in Disease Lab
+              </span>
+              <span>
+                <i>03</i> Adapt to climates & escalate lethality before the cure finishes
+              </span>
+            </div>
+            <div class="modal-actions">
+              <button class="text-button" onClick={endBriefing}>
+                {en.tutorialSkip}
+              </button>
+              <button class="primary-button" onClick={endBriefing}>
+                {en.tutorialContinue}
+                <span>↗</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {modal === 'preferences' && (
+        <PreferencesModal settings={settings} close={() => setModal('none')} toggle={updateSetting} setTheme={(theme) => setSettings((current) => ({ ...current, theme }))} />
+      )}
+
+      {(game.status === 'won' || game.status === 'lost') && (
+        <EndModal
+          game={game}
+          newlyUnlocked={newlyUnlocked}
+          replay={() => {
+            setNewlyUnlocked(null);
+            seenEventsRef.current.clear();
+            setNewsPopups([]);
+            setGame(createGame(worldSeeds, game.pathogenId, game.difficulty, Math.floor(Date.now() / 1000), 'pick', game.customName));
+          }}
+          close={() => {
+            setResume(null);
+            setGame(null);
+          }}
+        />
+      )}
+    </main>
+  );
+};
+
+const Metric = ({
+  label,
+  value,
+  detail,
+  icon,
+  tone,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  icon: string;
+  tone: string;
+}) => (
+  <div class={`metric-card ${tone}`}>
+    <div class="metric-top">
+      <span>{label}</span>
+      <i>{icon}</i>
+    </div>
+    <strong>{value}</strong>
+    <small>{detail}</small>
+  </div>
+);
+
+const PreferencesModal = ({
+  settings,
+  close,
+  toggle,
+  setTheme,
+}: {
+  settings: Settings;
+  close: () => void;
+  toggle: (key: keyof Settings) => void;
+  setTheme: (theme: ColorTheme) => void;
+}) => (
+  <div class="modal-backdrop" onClick={(event) => { if (event.currentTarget === event.target) close(); }}>
+    <section class="preferences-modal" role="dialog" aria-modal="true" aria-labelledby="preferences-title">
+      <div class="modal-top">
+        <span class="eyebrow">PREFERENCES</span>
+        <button class="icon-button" onClick={close} aria-label="Close preferences">
+          ×
+        </button>
+      </div>
+      <h2 id="preferences-title">Preferences</h2>
+      <p>Preferences and unlocks are stored locally on this device.</p>
+      <div class="theme-picker">
+        <div class="theme-picker-heading">
+          <strong>Color theme</strong>
+          <small>Choose the laboratory accent palette</small>
+        </div>
+        <div class="theme-options" role="group" aria-label="Color theme">
+          {themes.map((option) => (
+            <button
+              key={option.id}
+              class={`theme-option ${settings.theme === option.id ? 'selected' : ''}`}
+              onClick={() => setTheme(option.id)}
+              aria-pressed={settings.theme === option.id}
+              aria-label={`${option.label} theme`}
+            >
+              <i style={{ background: option.swatch }} />
+              <span>{option.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <SettingRow label="Sound effects" detail="Procedural outbreak and UI audio" active={!settings.muted} toggle={() => toggle('muted')} />
+      <SettingRow label="Ambient tone" detail="Low laboratory background drone" active={settings.music} toggle={() => toggle('music')} />
+      <SettingRow label="Colorblind palette" detail="High-contrast cyan infection overlay" active={settings.colorblind} toggle={() => toggle('colorblind')} />
+      <SettingRow label="Haptic feedback" detail="Subtle vibration when popping bubbles" active={settings.haptics} toggle={() => toggle('haptics')} />
+      <SettingRow label="Sandbox mode (Unlock all)" detail="Access all 6 pathogen strains immediately" active={settings.unlockAll} toggle={() => toggle('unlockAll')} />
+      <button class="primary-button settings-done" onClick={close}>
+        Done <span>↗</span>
+      </button>
+    </section>
+  </div>
+);
+
+const SettingRow = ({
+  label,
+  detail,
+  active,
+  toggle,
+}: {
+  label: string;
+  detail: string;
+  active: boolean;
+  toggle: () => void;
+}) => (
+  <div class="setting-row">
+    <div>
+      <strong>{label}</strong>
+      <small>{detail}</small>
+    </div>
+    <button class={`toggle ${active ? 'on' : ''}`} onClick={toggle} role="switch" aria-checked={active} aria-label={label}>
+      <i />
+    </button>
+  </div>
+);
+
+const EndModal = ({
+  game,
+  newlyUnlocked,
+  replay,
+  close,
+}: {
+  game: GameState;
+  newlyUnlocked: string | null;
+  replay: () => void;
+  close: () => void;
+}) => {
+  const won = game.status === 'won';
+  const { score, stars } = calculateScore(game);
+  const percentage = Math.min(100, (game.totalInfected / Math.max(1, game.totalPopulation)) * 100);
+  return (
+    <div class="modal-backdrop">
+      <section class={`end-modal ${won ? 'victory' : 'defeat'}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
+        <div class="end-emblem">{won ? '✣' : '⌑'}</div>
+        <span class="eyebrow">
+          {game.customName.toUpperCase()} · DAY {game.day} · {game.difficulty.toUpperCase()}
+        </span>
+        <h2 id="end-title">{won ? en.victory : en.defeat}</h2>
+        <p>
+          {won
+            ? pathogenById(game.pathogenId).winLabel
+            : game.cure >= 100
+              ? 'Humanity completed and deployed the cure before collapse.'
+              : 'Your pathogen ran out of viable hosts.'}
+        </p>
+
+        {won && (
+          <div class="end-rating" aria-label={`Rated ${stars} out of 5 stars, score ${score}`}>
+            <div class="stars">{'★'.repeat(stars) + '☆'.repeat(5 - stars)}</div>
+            <span>SCORE {score.toLocaleString('en-US')}</span>
+          </div>
+        )}
+
+        {newlyUnlocked && (
+          <div class="unlock-banner">
+            <strong>New strain unlocked: {pathogenById(newlyUnlocked).name}</strong>
+          </div>
+        )}
+
+        <div class="score-grid">
+          <div>
+            <strong>{formatNumber(game.totalDeaths)}</strong>
+            <span>TOTAL DEATHS</span>
+          </div>
+          <div>
+            <strong>{game.cure.toFixed(1)}%</strong>
+            <span>CURE PROGRESS</span>
+          </div>
+          <div>
+            <strong>{game.infectedCountries}</strong>
+            <span>NATIONS INFECTED</span>
+          </div>
+          <div>
+            <strong>{percent(percentage)}</strong>
+            <span>FINAL INFECTION</span>
+          </div>
+        </div>
+
+        <div class="end-actions">
+          <button class="resume-button" onClick={replay}>
+            Play {pathogenById(game.pathogenId).name} again
+          </button>
+          <button class="primary-button" onClick={close}>
+            Return to Lab <span>↗</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+};

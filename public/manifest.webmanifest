@@ -1,0 +1,14 @@
+{
+  "name": "Pathogenesis — A Living World Simulation",
+  "short_name": "Pathogenesis",
+  "description": "Design an organism. Change the world.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07110f",
+  "theme_color": "#07110f",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
