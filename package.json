@@ -1,6 +1,7 @@
 {
   "name": "pathogenesis",
   "version": "1.0.0",
+  "description": "Design a life. Change the world. Real-time biological world-map strategy simulation game.",
   "private": true,
   "type": "module",
   "homepage": "https://einkaktus64.github.io/Pathogenesis/",
