@@ -6,8 +6,20 @@ import { EvolutionModal } from './EvolutionModal';
 import { WorldIntelModal } from './WorldIntelModal';
 import { soundscape } from './audio';
 import { climateLabel, formatNumber, percent, wealthLabel } from './format';
-import { themeById, themes, type ColorTheme } from './themes';
-import { bioNames, pathogens, pathogenById } from '../data/pathogens';
+import {
+  CUSTOM_CSS_VAR_KEYS,
+  DEFAULT_CUSTOM_APPEARANCE,
+  DEFAULT_CUSTOM_COLOR,
+  isValidHexColor,
+  normalizeHexColor,
+  presetThemes,
+  resolveTheme,
+  type ColorTheme,
+  type ResolvedAppearance,
+  type ThemeAppearance,
+  type ThemeDefinition,
+} from './themes';
+import { bioNames, pathogens, pathogenById, pickFunnyBioName } from '../data/pathogens';
 import { en } from '../data/strings';
 import { worldSeeds, type MapCountry } from '../map/world';
 import {
@@ -28,7 +40,16 @@ import type { Difficulty, GameEvent, GameState, MapBubble, ProgressionRecord } f
 type NewsPopup = GameEvent & { key: string };
 const eventKey = (ev: GameEvent): string => `${ev.day}|${ev.title}|${ev.detail}`;
 
-type Settings = { muted: boolean; music: boolean; haptics: boolean; colorblind: boolean; unlockAll: boolean; theme: ColorTheme };
+type Settings = {
+  muted: boolean;
+  music: boolean;
+  haptics: boolean;
+  colorblind: boolean;
+  unlockAll: boolean;
+  theme: ColorTheme;
+  customColor: string;
+  customAppearance: ThemeAppearance;
+};
 type ModalKind = 'none' | 'evolution' | 'intel' | 'preferences';
 type MobileDrawer = 'none' | 'region' | 'overview';
 
@@ -37,7 +58,19 @@ const saveKey = 'pathogenesis.save.v2';
 const progressKey = 'pathogenesis.progress.v1';
 const tutorialKey = 'pathogenesis.briefing.seen.v2';
 
-const defaultSettings: Settings = { muted: false, music: false, haptics: true, colorblind: false, unlockAll: false, theme: 'verdant' };
+const defaultSettings: Settings = {
+  muted: false,
+  music: false,
+  haptics: true,
+  colorblind: false,
+  unlockAll: false,
+  theme: 'verdant',
+  customColor: DEFAULT_CUSTOM_COLOR,
+  customAppearance: DEFAULT_CUSTOM_APPEARANCE,
+};
+
+const readSystemAppearance = (): ResolvedAppearance =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 
 const readJson = <T,>(key: string, fallback: T): T => {
   try {
@@ -65,12 +98,23 @@ const haptic = (settings: Settings, ms = 16): void => {
 };
 
 export const App = () => {
-  const [settings, setSettings] = useState<Settings>(() => readJson(settingKey, defaultSettings));
+  const [settings, setSettings] = useState<Settings>(() => {
+    const loaded = readJson(settingKey, defaultSettings);
+    return {
+      ...loaded,
+      customColor: normalizeHexColor(loaded.customColor, DEFAULT_CUSTOM_COLOR),
+      customAppearance:
+        loaded.customAppearance === 'light' || loaded.customAppearance === 'dark' || loaded.customAppearance === 'system'
+          ? loaded.customAppearance
+          : DEFAULT_CUSTOM_APPEARANCE,
+    };
+  });
+  const [systemAppearance, setSystemAppearance] = useState<ResolvedAppearance>(readSystemAppearance);
   const [progression, setProgression] = useState<ProgressionRecord>(() => readJson(progressKey, defaultProgression()));
   const [game, setGame] = useState<GameState | null>(null);
   const [resume, setResume] = useState<GameState | null>(() => readSavedGame());
   const [pathogenId, setPathogenId] = useState('bacterium');
-  const [customName, setCustomName] = useState('PX-19');
+  const [customName, setCustomName] = useState(() => bioNames[Math.floor(Math.random() * bioNames.length)]!);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [showTutorial, setShowTutorial] = useState(false);
   const [modal, setModal] = useState<ModalKind>('none');
@@ -91,12 +135,36 @@ export const App = () => {
   const healthyTotal = game ? Math.max(0, livingPopulation - game.totalInfected) : 0;
   const progress = game ? goalProgress(game) : 0;
 
+  const resolvedCustomAppearance: ResolvedAppearance =
+    settings.customAppearance === 'system' ? systemAppearance : settings.customAppearance;
+  const themeMeta = resolveTheme(settings.theme, settings.customColor, resolvedCustomAppearance);
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: light)');
+    if (!media) return;
+    const sync = () => setSystemAppearance(media.matches ? 'light' : 'dark');
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
   useEffect(() => {
     localStorage.setItem(settingKey, JSON.stringify(settings));
     soundscape.configure(settings);
+    const rootStyle = document.documentElement.style;
     document.documentElement.dataset.theme = settings.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeById(settings.theme).bgHex);
-  }, [settings]);
+    document.documentElement.dataset.appearance = themeMeta.appearance;
+    if (themeMeta.cssVars) {
+      for (const [key, value] of Object.entries(themeMeta.cssVars)) {
+        rootStyle.setProperty(key, value);
+      }
+    } else {
+      for (const key of CUSTOM_CSS_VAR_KEYS) {
+        rootStyle.removeProperty(key);
+      }
+    }
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeMeta.bgHex);
+  }, [settings, themeMeta]);
 
   useEffect(() => {
     localStorage.setItem(progressKey, JSON.stringify(progression));
@@ -299,19 +367,18 @@ export const App = () => {
   };
 
   const randomizeName = (): void => {
-    const others = bioNames.filter((n) => n !== customName);
-    const pick = others[Math.floor(Math.random() * others.length)] ?? bioNames[0]!;
-    setCustomName(pick);
+    setCustomName(pickFunnyBioName(customName));
   };
 
-  const updateSetting = (key: keyof Settings): void =>
+  const toggleSetting = (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll'): void =>
     setSettings((current) => ({ ...current, [key]: !current[key] }));
 
-  const themeMeta = themeById(settings.theme);
   const activeColor = settings.colorblind
-    ? '#75caff'
+    ? themeMeta.appearance === 'light'
+      ? '#0284c7'
+      : '#75caff'
     : settings.theme !== 'verdant' || pathogen.id === 'bacterium'
-      ? themeMeta.swatch
+      ? themeMeta.accentHex
       : pathogen.color;
 
   if (!game) {
@@ -363,7 +430,7 @@ export const App = () => {
               {pathogens.map((item, index) => {
                 const unlocked = isUnlocked(item.id);
                 const best = progression.bestByPathogen[item.id];
-                const itemColor = settings.theme !== 'verdant' || item.id === 'bacterium' ? themeMeta.swatch : item.color;
+                const itemColor = settings.theme !== 'verdant' || item.id === 'bacterium' ? themeMeta.accentHex : item.color;
                 return (
                   <button
                     key={item.id}
@@ -394,7 +461,7 @@ export const App = () => {
                 class="note-marker"
                 style={{
                   backgroundColor:
-                    settings.theme !== 'verdant' || pathogen.id === 'bacterium' ? themeMeta.swatch : pathogen.color,
+                    settings.theme !== 'verdant' || pathogen.id === 'bacterium' ? themeMeta.accentHex : pathogen.color,
                 }}
               />
               <div>
@@ -413,7 +480,7 @@ export const App = () => {
                 <input
                   id="strain-name-input"
                   type="text"
-                  maxLength={24}
+                  maxLength={28}
                   value={customName}
                   onInput={(e) => setCustomName((e.target as HTMLInputElement).value)}
                   placeholder={pathogen.name}
@@ -459,7 +526,18 @@ export const App = () => {
         </footer>
 
         {modal === 'preferences' && (
-          <PreferencesModal settings={settings} close={() => setModal('none')} toggle={updateSetting} setTheme={(theme) => setSettings((current) => ({ ...current, theme }))} />
+          <PreferencesModal
+            settings={settings}
+            themeMeta={themeMeta}
+            systemAppearance={systemAppearance}
+            close={() => setModal('none')}
+            toggle={toggleSetting}
+            setTheme={(theme) => setSettings((current) => ({ ...current, theme }))}
+            setCustomColor={(customColor) => setSettings((current) => ({ ...current, theme: 'custom', customColor }))}
+            setCustomAppearance={(customAppearance) =>
+              setSettings((current) => ({ ...current, theme: 'custom', customAppearance }))
+            }
+          />
         )}
       </main>
     );
@@ -558,7 +636,7 @@ export const App = () => {
               state={game}
               selectedId={game.selectedCountry}
               pathogenColor={activeColor}
-              theme={settings.theme}
+              theme={themeMeta}
               onSelect={selectCountry}
               onBubble={handleCollectBubble}
               onReady={(controls) => {
@@ -887,7 +965,18 @@ export const App = () => {
       )}
 
       {modal === 'preferences' && (
-        <PreferencesModal settings={settings} close={() => setModal('none')} toggle={updateSetting} setTheme={(theme) => setSettings((current) => ({ ...current, theme }))} />
+        <PreferencesModal
+          settings={settings}
+          themeMeta={themeMeta}
+          systemAppearance={systemAppearance}
+          close={() => setModal('none')}
+          toggle={toggleSetting}
+          setTheme={(theme) => setSettings((current) => ({ ...current, theme }))}
+          setCustomColor={(customColor) => setSettings((current) => ({ ...current, theme: 'custom', customColor }))}
+          setCustomAppearance={(customAppearance) =>
+            setSettings((current) => ({ ...current, theme: 'custom', customAppearance }))
+          }
+        />
       )}
 
       {(game.status === 'won' || game.status === 'lost') && (
@@ -935,56 +1024,178 @@ const Metric = ({
 
 const PreferencesModal = ({
   settings,
+  themeMeta,
+  systemAppearance,
   close,
   toggle,
   setTheme,
+  setCustomColor,
+  setCustomAppearance,
 }: {
   settings: Settings;
+  themeMeta: ThemeDefinition;
+  systemAppearance: ResolvedAppearance;
   close: () => void;
-  toggle: (key: keyof Settings) => void;
+  toggle: (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll') => void;
   setTheme: (theme: ColorTheme) => void;
-}) => (
-  <div class="modal-backdrop" onClick={(event) => { if (event.currentTarget === event.target) close(); }}>
-    <section class="preferences-modal" role="dialog" aria-modal="true" aria-labelledby="preferences-title">
-      <div class="modal-top">
-        <span class="eyebrow">PREFERENCES</span>
-        <button class="icon-button" onClick={close} aria-label="Close preferences">
-          ×
-        </button>
-      </div>
-      <h2 id="preferences-title">Preferences</h2>
-      <p>Preferences and unlocks are stored locally on this device.</p>
-      <div class="theme-picker">
-        <div class="theme-picker-heading">
-          <strong>Color theme</strong>
-          <small>Choose the laboratory accent palette</small>
+  setCustomColor: (hex: string) => void;
+  setCustomAppearance: (appearance: ThemeAppearance) => void;
+}) => {
+  const normalizedColor = normalizeHexColor(settings.customColor, DEFAULT_CUSTOM_COLOR);
+  const [hexDraft, setHexDraft] = useState(normalizedColor);
+
+  useEffect(() => {
+    setHexDraft(normalizedColor);
+  }, [normalizedColor]);
+
+  const handleHexInput = (raw: string): void => {
+    setHexDraft(raw);
+    if (isValidHexColor(raw)) {
+      setCustomColor(normalizeHexColor(raw, normalizedColor));
+    }
+  };
+
+  const commitHexInput = (): void => {
+    if (isValidHexColor(hexDraft)) {
+      const normalized = normalizeHexColor(hexDraft, normalizedColor);
+      setHexDraft(normalized);
+      setCustomColor(normalized);
+    } else {
+      setHexDraft(normalizedColor);
+    }
+  };
+
+  return (
+    <div class="modal-backdrop" onClick={(event) => { if (event.currentTarget === event.target) close(); }}>
+      <section class="preferences-modal" role="dialog" aria-modal="true" aria-labelledby="preferences-title">
+        <div class="modal-top">
+          <span class="eyebrow">PREFERENCES</span>
+          <button class="icon-button" onClick={close} aria-label="Close preferences">
+            ×
+          </button>
         </div>
-        <div class="theme-options" role="group" aria-label="Color theme">
-          {themes.map((option) => (
+        <h2 id="preferences-title">Preferences</h2>
+        <p>Preferences and unlocks are stored locally on this device.</p>
+        <div class="theme-picker">
+          <div class="theme-picker-heading">
+            <strong>Color theme</strong>
+            <small>Choose a preset or build your own custom palette</small>
+          </div>
+          <div class="theme-options" role="group" aria-label="Color theme">
+            {presetThemes.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                class={`theme-option ${settings.theme === option.id ? 'selected' : ''}`}
+                onClick={() => setTheme(option.id)}
+                aria-pressed={settings.theme === option.id}
+                aria-label={`${option.label} theme`}
+              >
+                <i style={{ background: option.swatch }} />
+                <span>{option.label}</span>
+              </button>
+            ))}
             <button
-              key={option.id}
-              class={`theme-option ${settings.theme === option.id ? 'selected' : ''}`}
-              onClick={() => setTheme(option.id)}
-              aria-pressed={settings.theme === option.id}
-              aria-label={`${option.label} theme`}
+              type="button"
+              class={`theme-option ${settings.theme === 'custom' ? 'selected' : ''}`}
+              onClick={() => setTheme('custom')}
+              aria-pressed={settings.theme === 'custom'}
+              aria-label="Custom theme"
             >
-              <i style={{ background: option.swatch }} />
-              <span>{option.label}</span>
+              <i class="custom-swatch" style={{ background: normalizedColor }} />
+              <span>Custom</span>
             </button>
-          ))}
+          </div>
+
+          {settings.theme === 'custom' && (
+            <div class="custom-theme-editor">
+              <div class="custom-editor-row">
+                <div class="custom-editor-copy">
+                  <strong>Main color</strong>
+                  <small>Accents and map hues adapt automatically</small>
+                </div>
+                <div class="custom-color-controls">
+                  <label class="native-color-wrap" aria-label="Pick custom main color">
+                    <input
+                      type="color"
+                      value={normalizedColor}
+                      onInput={(e) => {
+                        const value = (e.target as HTMLInputElement).value;
+                        setHexDraft(value);
+                        setCustomColor(value);
+                      }}
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    class="hex-input"
+                    value={hexDraft}
+                    maxLength={7}
+                    spellcheck={false}
+                    aria-label="Custom main color hex code"
+                    onInput={(e) => handleHexInput((e.target as HTMLInputElement).value)}
+                    onBlur={commitHexInput}
+                  />
+                </div>
+              </div>
+
+              <div class="custom-editor-row">
+                <div class="custom-editor-copy">
+                  <strong>Surface mode</strong>
+                  <small>
+                    {settings.customAppearance === 'system'
+                      ? `Following system (${systemAppearance})`
+                      : `${settings.customAppearance === 'light' ? 'Light' : 'Dark'} laboratory surfaces`}
+                  </small>
+                </div>
+                <div class="segmented custom-mode-segmented" role="group" aria-label="Custom theme surface mode">
+                  {(['dark', 'light', 'system'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      class={settings.customAppearance === mode ? 'active' : ''}
+                      onClick={() => setCustomAppearance(mode)}
+                      aria-pressed={settings.customAppearance === mode}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div class="custom-preview-strip" aria-label="Automatically generated palette preview">
+                <span class="custom-preview-item">
+                  <i style={{ background: themeMeta.preview.primary }} />
+                  Primary
+                </span>
+                <span class="custom-preview-item">
+                  <i style={{ background: themeMeta.preview.companion }} />
+                  Companion
+                </span>
+                <span class="custom-preview-item">
+                  <i style={{ background: themeMeta.preview.dna }} />
+                  DNA
+                </span>
+                <span class="custom-preview-item">
+                  <i style={{ background: themeMeta.preview.surface }} />
+                  Surface
+                </span>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-      <SettingRow label="Sound effects" detail="Procedural outbreak and UI audio" active={!settings.muted} toggle={() => toggle('muted')} />
-      <SettingRow label="Ambient tone" detail="Low laboratory background drone" active={settings.music} toggle={() => toggle('music')} />
-      <SettingRow label="Colorblind palette" detail="High-contrast cyan infection overlay" active={settings.colorblind} toggle={() => toggle('colorblind')} />
-      <SettingRow label="Haptic feedback" detail="Subtle vibration when popping bubbles" active={settings.haptics} toggle={() => toggle('haptics')} />
-      <SettingRow label="Sandbox mode (Unlock all)" detail="Access all 6 pathogen strains immediately" active={settings.unlockAll} toggle={() => toggle('unlockAll')} />
-      <button class="primary-button settings-done" onClick={close}>
-        Done <span>↗</span>
-      </button>
-    </section>
-  </div>
-);
+        <SettingRow label="Sound effects" detail="Procedural outbreak and UI audio" active={!settings.muted} toggle={() => toggle('muted')} />
+        <SettingRow label="Ambient tone" detail="Low laboratory background drone" active={settings.music} toggle={() => toggle('music')} />
+        <SettingRow label="Colorblind palette" detail="High-contrast cyan infection overlay" active={settings.colorblind} toggle={() => toggle('colorblind')} />
+        <SettingRow label="Haptic feedback" detail="Subtle vibration when popping bubbles" active={settings.haptics} toggle={() => toggle('haptics')} />
+        <SettingRow label="Sandbox mode (Unlock all)" detail="Access all 6 pathogen strains immediately" active={settings.unlockAll} toggle={() => toggle('unlockAll')} />
+        <button class="primary-button settings-done" onClick={close}>
+          Done <span>↗</span>
+        </button>
+      </section>
+    </div>
+  );
+};
 
 const SettingRow = ({
   label,

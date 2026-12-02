@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { WorldMap } from '../map/WorldMap';
 import type { MapCountry } from '../map/world';
-import type { ColorTheme } from './themes';
+import type { ThemeDefinition } from './themes';
 import type { GameState, MapBubble } from '../sim/types';
 
 export interface MapControls {
@@ -15,7 +15,7 @@ interface Props {
   state: GameState;
   selectedId: string;
   pathogenColor: string;
-  theme: ColorTheme;
+  theme: ThemeDefinition;
   onSelect: (country: MapCountry) => void;
   onBubble: (bubble: MapBubble) => void;
   onReady?: (controls: MapControls) => void;

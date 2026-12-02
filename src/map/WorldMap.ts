@@ -1,6 +1,6 @@
 import { Application, Container, Graphics } from 'pixi.js';
 import { countryAt, inertLandPolygons, mapCountryById, worldCountries, type MapCountry } from './world';
-import { themeById, type ColorTheme, type MapPalette } from '../app/themes';
+import { themeById, type MapPalette, type ThemeDefinition } from '../app/themes';
 import type { GameState, MapBubble } from '../sim/types';
 
 const MAP_WIDTH = 1000;
@@ -21,7 +21,7 @@ export class WorldMap {
   private host: HTMLElement;
   private state: GameState | null = null;
   private pathogenColor = '#91efbb';
-  private themeId: ColorTheme = 'verdant';
+  private themeKey = 'verdant';
   private theme: MapPalette = themeById('verdant').map;
   private selectedId = '';
   private zoom = 1;
@@ -110,15 +110,20 @@ export class WorldMap {
     this.app.ticker.add(this.animate);
   }
 
-  update(state: GameState, selectedId: string, pathogenColor: string, themeId: ColorTheme = 'verdant'): void {
+  update(
+    state: GameState,
+    selectedId: string,
+    pathogenColor: string,
+    theme: ThemeDefinition = themeById('verdant'),
+  ): void {
     const dayChanged = state.day !== this.lastDaySeen;
     if (dayChanged) {
       this.lastDaySeen = state.day;
       this.subDayProgress = 0;
     }
-    if (themeId !== this.themeId) {
-      this.themeId = themeId;
-      this.theme = themeById(themeId).map;
+    if (theme.cacheKey !== this.themeKey) {
+      this.themeKey = theme.cacheKey;
+      this.theme = theme.map;
       if (this.app.renderer) {
         this.app.renderer.background.color = this.theme.bg;
       }

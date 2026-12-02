@@ -22,17 +22,86 @@ export interface PathogenDefinition {
 }
 
 export const bioNames = [
-  'PX-19',
-  'Aether-7',
-  'Helix-Zero',
-  'Kestrel-B',
-  'Vespera',
-  'Solstice-9',
-  'Nyx-Strain',
-  'Lumen-IV',
-  'Calyx-3',
-  'Chimera-V',
+  'Spicy Cough',
+  'Disco Fever',
+  'Sneezy Pickle',
+  'Chaotic Noodle',
+  'Monday Morning',
+  'Forbidden Cheese',
+  'Goblin Sniffles',
+  'Soggy Crouton',
+  'Wobbly Kneecap',
+  'Suspicious Mayo',
+  'Turbo Hiccups',
+  'Existential Dread',
+  'Angry Broccoli',
+  'Glitter Lung',
+  'Unpaid Intern',
+  'Gas Station Sushi',
+  'Awkward Silence',
+  'Lukewarm Soup',
+  'Cursed Lasagna',
+  'Dramatic Sneeze',
 ];
+
+const namePrefixes = [
+  'Spicy',
+  'Soggy',
+  'Disco',
+  'Goblin',
+  'Tactical',
+  'Turbo',
+  'Chaotic',
+  'Suspicious',
+  'Lukewarm',
+  'Haunted',
+  'Angry',
+  'Wobbly',
+  'Cursed',
+  'Radioactive',
+  'Fermented',
+  'Dramatic',
+  'Glitter',
+  'Crispy',
+  'Awkward',
+  'Unpaid',
+];
+
+const nameSuffixes = [
+  'Cough',
+  'Sniffles',
+  'Pickle',
+  'Noodle',
+  'Hiccups',
+  'Toast',
+  'Lasagna',
+  'Cheese',
+  'Broccoli',
+  'Crouton',
+  'Waffle',
+  'Sneeze',
+  'Mayo',
+  'Taco',
+  'Spoon',
+  'Pigeon',
+  'Soup',
+  'Intern',
+  'Goblin',
+  'Rash',
+];
+
+export const pickFunnyBioName = (exclude?: string): string => {
+  const candidates = new Set<string>(bioNames);
+  for (const prefix of namePrefixes) {
+    for (const suffix of nameSuffixes) {
+      if (prefix.toLowerCase() === suffix.toLowerCase()) continue;
+      const combined = `${prefix} ${suffix}`;
+      if (combined.length <= 24) candidates.add(combined);
+    }
+  }
+  const pool = [...candidates].filter((name) => name !== exclude);
+  return pool[Math.floor(Math.random() * pool.length)] ?? bioNames[0]!;
+};
 
 export const pathogens: PathogenDefinition[] = [
   {
