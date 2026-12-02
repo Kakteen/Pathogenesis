@@ -535,7 +535,7 @@ export const App = () => {
             </div>
             {difficulty === 'ultra' && (
               <p class="ultra-warning">
-                Ultra Mode — Almost impossible: aggressive surveillance, rapid lockdowns &amp; cure speed. Beat a strain here to earn its Gold Medal.
+                Ultra Mode — Near-impossible: scarce DNA, mandatory genomic screening, rapid border shutdowns &amp; ruthless cure speed. Beat a strain here for its Gold Medal.
               </p>
             )}
 

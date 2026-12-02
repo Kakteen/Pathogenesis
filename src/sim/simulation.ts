@@ -16,7 +16,7 @@ const difficultyScale: Record<Difficulty, { cure: number; spread: number; awaren
   casual: { cure: 0.62, spread: 1.2, awareness: 0.72, scoreMult: 1.0 },
   normal: { cure: 1.2, spread: 0.9, awareness: 1.18, scoreMult: 1.7 },
   brutal: { cure: 1.42, spread: 0.88, awareness: 1.32, scoreMult: 2.2 },
-  ultra: { cure: 2.15, spread: 0.68, awareness: 1.75, scoreMult: 3.4 },
+  ultra: { cure: 3.6, spread: 0.44, awareness: 2.35, scoreMult: 4.5 },
 };
 
 const stringHash = (value: string): number => {
@@ -135,7 +135,7 @@ export const createGame = (
     pathogenId,
     customName: name,
     countries,
-    dna: difficulty === 'ultra' ? 10 : 14,
+    dna: difficulty === 'ultra' ? 6 : 14,
     traits: [],
     mutatedTraits: [],
     mutationCount: 0,
@@ -525,18 +525,21 @@ export const advanceDay = (previous: GameState): GameState => {
     const old = previous.countries[country.id]!;
     const healthyFrac = Math.max(0, 1 - old.infected - old.deaths / Math.max(1, country.population));
 
+    const ultraMode = state.difficulty === 'ultra';
+    const penaltyMult = ultraMode ? 1.35 : 1;
+
     // Climate & drug resistance factors
     const coldPenalty =
       country.temperature < 0.36
-        ? Math.max(0.16, 1 - (0.36 - country.temperature) * 2.2 * Math.max(0, 1 - coldResist))
+        ? Math.max(ultraMode ? 0.06 : 0.16, 1 - (0.36 - country.temperature) * 2.2 * penaltyMult * Math.max(0, 1 - coldResist))
         : 1;
     const heatPenalty =
       country.temperature > 0.66
-        ? Math.max(0.22, 1 - (country.temperature - 0.66) * 2.1 * Math.max(0, 1 - heatResist))
+        ? Math.max(ultraMode ? 0.08 : 0.22, 1 - (country.temperature - 0.66) * 2.1 * penaltyMult * Math.max(0, 1 - heatResist))
         : 1;
     const drugPenalty =
       country.wealth > 0.55
-        ? Math.max(0.22, 1 - (country.wealth - 0.55) * 1.7 * Math.max(0, 1 - drugResist))
+        ? Math.max(ultraMode ? 0.06 : 0.22, 1 - (country.wealth - 0.55) * 1.7 * penaltyMult * Math.max(0, 1 - drugResist))
         : 1;
 
     const climateAffinity =
@@ -546,10 +549,10 @@ export const advanceDay = (previous: GameState): GameState => {
       country.urbanization * urbanBoost * 0.35 +
       (1 - country.urbanization) * ruralBoost * 0.35;
 
-    const ultraMode = state.difficulty === 'ultra';
     const networkBoost = pathogen.mechanic === 'network' ? 0.8 + country.wealth * 0.55 : 1;
     const fungalDrag = pathogen.mechanic === 'climate' ? 0.52 : 1;
-    const quarantineDrag = old.collapsed ? 1.05 : old.bordersClosed ? (ultraMode ? 0.52 : 0.72) : 1;
+    const quarantineDrag = old.collapsed ? 1.05 : old.bordersClosed ? (ultraMode ? 0.34 : 0.72) : 1;
+    const importScale = ultraMode ? 0.56 : 1;
 
     // Local infection spread
     const baseRate = 0.068 * pathogen.baseSpread * (1 + infBonus) * diff.spread * coldPenalty * heatPenalty * drugPenalty * climateAffinity * networkBoost * quarantineDrag;
@@ -564,14 +567,14 @@ export const advanceDay = (previous: GameState): GameState => {
         return sum + nb.infected;
       }, 0);
       if (neighborPressure > 0.008) {
-        borderImport = neighborPressure * (0.006 + landSpread * 0.012) * fungalDrag * coldPenalty * drugPenalty;
+        borderImport = neighborPressure * (0.006 + landSpread * 0.012) * importScale * fungalDrag * coldPenalty * drugPenalty;
       }
     }
 
     // Air & Sea imports
     let airImport = 0;
     if (country.hasAirport && !old.airportsClosed && globalAirPressure > 0.0005 && healthyFrac > 0) {
-      const airChance = globalAirPressure * country.airTraffic * (0.04 + airSpread * 0.09) * fungalDrag * (pathogen.mechanic === 'network' ? 1.45 : 1);
+      const airChance = globalAirPressure * country.airTraffic * (0.04 + airSpread * 0.09) * importScale * fungalDrag * (pathogen.mechanic === 'network' ? 1.45 : 1);
       if (old.infected > 0 || stableRandom(state.seed, day, `${country.id}-air`) < Math.min(0.45, airChance * 5.5)) {
         airImport = Math.max(old.infected === 0 ? 0.0004 : 0, airChance * 0.6);
       }
@@ -579,7 +582,7 @@ export const advanceDay = (previous: GameState): GameState => {
 
     let seaImport = 0;
     if (country.hasSeaport && !old.seaportsClosed && globalSeaPressure > 0.0005 && healthyFrac > 0) {
-      const seaChance = globalSeaPressure * country.seaTraffic * (0.025 + seaSpread * 0.075) * fungalDrag;
+      const seaChance = globalSeaPressure * country.seaTraffic * (0.025 + seaSpread * 0.075) * importScale * fungalDrag;
       if (old.infected > 0 || stableRandom(state.seed, day, `${country.id}-sea`) < Math.min(0.4, seaChance * 5.0)) {
         seaImport = Math.max(old.infected === 0 ? 0.0004 : 0, seaChance * 0.55);
       }
@@ -592,7 +595,13 @@ export const advanceDay = (previous: GameState): GameState => {
     let newDeaths = 0;
     if (nextInfected > 0 && lethalityFactor > 0.01) {
       const endgameBoost = healthyFrac < 0.05 ? 2.2 : 1;
-      const healthcareMitigation = old.collapsed ? 1.35 : Math.max(0.45, 1 - country.healthcare * 0.35);
+      const healthcareMitigation = old.collapsed
+        ? ultraMode
+          ? 1.15
+          : 1.35
+        : ultraMode
+          ? Math.max(0.28, 1 - country.healthcare * 0.55)
+          : Math.max(0.45, 1 - country.healthcare * 0.35);
       const rawDeaths =
         nextInfected *
         country.population *
@@ -617,7 +626,7 @@ export const advanceDay = (previous: GameState): GameState => {
           id: `bio-${day}-${country.id}`,
           countryId: country.id,
           kind: 'bio',
-          amount: 4,
+          amount: ultraMode ? 2 : 4,
           expiresDay: day + 14,
           offsetX: (stableRandom(state.seed, day, `${country.id}bx`) - 0.5) * 6,
           offsetY: (stableRandom(state.seed, day, `${country.id}by`) - 0.5) * 6,
@@ -636,11 +645,11 @@ export const advanceDay = (previous: GameState): GameState => {
     country.collapsed = collapsed;
 
     if (state.discovered && !collapsed) {
-      const borderThreshold = ultraMode ? 22 : 36;
-      const airportAwareness = ultraMode ? 34 : 54;
-      const airportCure = ultraMode ? 24 : 42;
-      const seaportAwareness = ultraMode ? 46 : 72;
-      const seaportCure = ultraMode ? 38 : 65;
+      const borderThreshold = ultraMode ? 10 : 36;
+      const airportAwareness = ultraMode ? 16 : 54;
+      const airportCure = ultraMode ? 12 : 42;
+      const seaportAwareness = ultraMode ? 24 : 72;
+      const seaportCure = ultraMode ? 18 : 65;
 
       if (!old.bordersClosed && country.awareness >= borderThreshold) {
         country.bordersClosed = true;
@@ -688,10 +697,11 @@ export const advanceDay = (previous: GameState): GameState => {
     const prevRatio = totalInfected / Math.max(1, state.totalPopulation);
     const shouldDiscover =
       state.difficulty === 'ultra'
-        ? totalDeaths > 120 ||
-          (prevRatio > 0.0012 && stats.severity >= 10) ||
-          (prevRatio > 0.015 && stats.severity >= 4) ||
-          (prevRatio > 0.09 && !inLatency)
+        ? totalDeaths > 25 ||
+          (prevRatio > 0.00025 && stats.severity >= 4) ||
+          (prevRatio > 0.004 && stats.severity >= 1) ||
+          (prevRatio > 0.008 && !inLatency) ||
+          (day >= 40 && totalInfected > 400_000 && !inLatency)
         : totalDeaths > 400 ||
           (prevRatio > 0.003 && stats.severity >= 18) ||
           (prevRatio > 0.045 && stats.severity >= 8) ||
@@ -712,10 +722,12 @@ export const advanceDay = (previous: GameState): GameState => {
 
   // Global Cure Progress
   if (state.discovered && state.cure < 100) {
+    const ultraCure = state.difficulty === 'ultra';
     const cureSlowMultiplier = 1 / ((1 + cureSlow * 0.9) * pathogen.cureResistance);
-    const urgency = 1 + (stats.lethality / 100) * 0.95 + (stats.severity / 100) * 0.35;
+    const urgency = 1 + (stats.lethality / 100) * (ultraCure ? 1.25 : 0.95) + (stats.severity / 100) * (ultraCure ? 0.55 : 0.35);
+    const baseCureFloor = pathogen.startsDiscovered ? (ultraCure ? 0.42 : 0.24) : ultraCure ? 0.14 : 0.04;
     const effectiveCureSpeed =
-      (totalCureGain * 0.28 + (pathogen.startsDiscovered ? 0.24 : 0.04)) *
+      (totalCureGain * 0.28 + baseCureFloor) *
       diff.cure *
       urgency *
       cureSlowMultiplier *
@@ -745,7 +757,7 @@ export const advanceDay = (previous: GameState): GameState => {
   // DNA Income
   const spreadGain = Math.max(0, totalInfected - infectedBefore) / Math.max(1, state.totalPopulation);
   const symbiontBonus = pathogen.mechanic === 'hosts' ? (totalInfected / Math.max(1, state.totalPopulation)) * 0.35 : 0;
-  const dnaMultiplier = state.difficulty === 'ultra' ? 0.8 : 1;
+  const dnaMultiplier = state.difficulty === 'ultra' ? 0.55 : 1;
   state.dna += Math.min(2.8, 0.12 + newCountriesReached * 1.8 + spreadGain * 20 + symbiontBonus) * dnaMultiplier;
 
   // Periodic DNA and Cure Bubbles
@@ -757,7 +769,10 @@ export const advanceDay = (previous: GameState): GameState => {
         id: `dna-${day}-${target.id}`,
         countryId: target.id,
         kind: 'dna',
-        amount: 3 + Math.floor(stableRandom(state.seed + 5, day, target.id) * 3),
+        amount:
+          state.difficulty === 'ultra'
+            ? 2 + Math.floor(stableRandom(state.seed + 5, day, target.id) * 2)
+            : 3 + Math.floor(stableRandom(state.seed + 5, day, target.id) * 3),
         expiresDay: day + 13,
         offsetX: (stableRandom(state.seed, day, 'ox') - 0.5) * 7,
         offsetY: (stableRandom(state.seed, day, 'oy') - 0.5) * 7,
@@ -772,7 +787,7 @@ export const advanceDay = (previous: GameState): GameState => {
         id: `cure-${day}-${lab.id}`,
         countryId: lab.id,
         kind: 'cure',
-        amount: 2.5,
+        amount: state.difficulty === 'ultra' ? 1.2 : 2.5,
         expiresDay: day + 11,
         offsetX: (stableRandom(state.seed, day, 'cx') - 0.5) * 6,
         offsetY: (stableRandom(state.seed, day, 'cy') - 0.5) * 6,

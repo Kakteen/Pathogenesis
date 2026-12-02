@@ -272,12 +272,13 @@ describe('Pathogenesis simulation', () => {
     brutal = advanceDays(brutal, 45);
     ultra = advanceDays(ultra, 45);
 
-    expect(ultra.totalInfected).toBeLessThan(brutal.totalInfected);
+    expect(ultra.totalInfected).toBeLessThan(brutal.totalInfected * 0.5);
+    expect(ultra.dna).toBeLessThan(brutal.dna);
 
     const nanoBrutal = advanceDays(createGame(seeds, 'nano-swarm', 'brutal', 42, '356'), 45);
     const nanoUltra = advanceDays(createGame(seeds, 'nano-swarm', 'ultra', 42, '356'), 45);
 
-    expect(nanoUltra.cure).toBeGreaterThan(nanoBrutal.cure);
+    expect(nanoUltra.cure).toBeGreaterThan(nanoBrutal.cure * 2);
     expect(nanoUltra.awareness).toBeGreaterThan(nanoBrutal.awareness);
   });
 
