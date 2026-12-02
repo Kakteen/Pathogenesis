@@ -1,4 +1,4 @@
-export type Difficulty = 'casual' | 'normal' | 'brutal';
+export type Difficulty = 'casual' | 'normal' | 'brutal' | 'ultra';
 export type GameStatus = 'picking' | 'running' | 'won' | 'lost';
 export type Branch = 'transmission' | 'symptoms' | 'abilities';
 export type ClimateTag = 'cold' | 'temperate' | 'hot' | 'arid' | 'humid';
@@ -134,6 +134,7 @@ export interface TraitDefinition {
 export interface ProgressionRecord {
   unlockedPathogens: string[];
   bestByPathogen: Record<string, { stars: number; score: number; difficulty: Difficulty; days: number }>;
+  ultraMedals: string[];
   achievements: string[];
   gamesWon: number;
   gamesPlayed: number;

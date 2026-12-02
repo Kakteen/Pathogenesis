@@ -16,6 +16,7 @@ const difficultyScale: Record<Difficulty, { cure: number; spread: number; awaren
   casual: { cure: 0.62, spread: 1.2, awareness: 0.72, scoreMult: 1.0 },
   normal: { cure: 1.2, spread: 0.9, awareness: 1.18, scoreMult: 1.7 },
   brutal: { cure: 1.42, spread: 0.88, awareness: 1.32, scoreMult: 2.2 },
+  ultra: { cure: 2.15, spread: 0.68, awareness: 1.75, scoreMult: 3.4 },
 };
 
 const stringHash = (value: string): number => {
@@ -134,7 +135,7 @@ export const createGame = (
     pathogenId,
     customName: name,
     countries,
-    dna: 14,
+    dna: difficulty === 'ultra' ? 10 : 14,
     traits: [],
     mutatedTraits: [],
     mutationCount: 0,
@@ -545,9 +546,10 @@ export const advanceDay = (previous: GameState): GameState => {
       country.urbanization * urbanBoost * 0.35 +
       (1 - country.urbanization) * ruralBoost * 0.35;
 
+    const ultraMode = state.difficulty === 'ultra';
     const networkBoost = pathogen.mechanic === 'network' ? 0.8 + country.wealth * 0.55 : 1;
     const fungalDrag = pathogen.mechanic === 'climate' ? 0.52 : 1;
-    const quarantineDrag = old.collapsed ? 1.05 : old.bordersClosed ? 0.72 : 1;
+    const quarantineDrag = old.collapsed ? 1.05 : old.bordersClosed ? (ultraMode ? 0.52 : 0.72) : 1;
 
     // Local infection spread
     const baseRate = 0.068 * pathogen.baseSpread * (1 + infBonus) * diff.spread * coldPenalty * heatPenalty * drugPenalty * climateAffinity * networkBoost * quarantineDrag;
@@ -634,15 +636,21 @@ export const advanceDay = (previous: GameState): GameState => {
     country.collapsed = collapsed;
 
     if (state.discovered && !collapsed) {
-      if (!old.bordersClosed && country.awareness >= 36) {
+      const borderThreshold = ultraMode ? 22 : 36;
+      const airportAwareness = ultraMode ? 34 : 54;
+      const airportCure = ultraMode ? 24 : 42;
+      const seaportAwareness = ultraMode ? 46 : 72;
+      const seaportCure = ultraMode ? 38 : 65;
+
+      if (!old.bordersClosed && country.awareness >= borderThreshold) {
         country.bordersClosed = true;
         if (country.wealth > 0.6 || newClosures.length < 2) newClosures.push(`${country.name} closed land borders`);
       }
-      if (country.hasAirport && !old.airportsClosed && (country.awareness >= 54 || state.cure >= 42)) {
+      if (country.hasAirport && !old.airportsClosed && (country.awareness >= airportAwareness || state.cure >= airportCure)) {
         country.airportsClosed = true;
         if (country.wealth > 0.62) newClosures.push(`${country.name} suspended flights`);
       }
-      if (country.hasSeaport && !old.seaportsClosed && (country.awareness >= 72 || state.cure >= 65)) {
+      if (country.hasSeaport && !old.seaportsClosed && (country.awareness >= seaportAwareness || state.cure >= seaportCure)) {
         country.seaportsClosed = true;
         if (country.isIsland || country.wealth > 0.65) newClosures.push(`${country.name} closed seaports`);
       }
@@ -679,10 +687,15 @@ export const advanceDay = (previous: GameState): GameState => {
   if (!state.discovered) {
     const prevRatio = totalInfected / Math.max(1, state.totalPopulation);
     const shouldDiscover =
-      totalDeaths > 400 ||
-      (prevRatio > 0.003 && stats.severity >= 18) ||
-      (prevRatio > 0.045 && stats.severity >= 8) ||
-      (prevRatio > 0.28 && !inLatency);
+      state.difficulty === 'ultra'
+        ? totalDeaths > 120 ||
+          (prevRatio > 0.0012 && stats.severity >= 10) ||
+          (prevRatio > 0.015 && stats.severity >= 4) ||
+          (prevRatio > 0.09 && !inLatency)
+        : totalDeaths > 400 ||
+          (prevRatio > 0.003 && stats.severity >= 18) ||
+          (prevRatio > 0.045 && stats.severity >= 8) ||
+          (prevRatio > 0.28 && !inLatency);
     if (shouldDiscover) {
       state.discovered = true;
       state.discoveredDay = day;
@@ -732,7 +745,8 @@ export const advanceDay = (previous: GameState): GameState => {
   // DNA Income
   const spreadGain = Math.max(0, totalInfected - infectedBefore) / Math.max(1, state.totalPopulation);
   const symbiontBonus = pathogen.mechanic === 'hosts' ? (totalInfected / Math.max(1, state.totalPopulation)) * 0.35 : 0;
-  state.dna += Math.min(2.8, 0.12 + newCountriesReached * 1.8 + spreadGain * 20 + symbiontBonus);
+  const dnaMultiplier = state.difficulty === 'ultra' ? 0.8 : 1;
+  state.dna += Math.min(2.8, 0.12 + newCountriesReached * 1.8 + spreadGain * 20 + symbiontBonus) * dnaMultiplier;
 
   // Periodic DNA and Cure Bubbles
   if (day % 11 === 3 && state.bubbles.length < 7) {
@@ -904,9 +918,58 @@ export const nextPathogenToUnlock = (wonPathogenId: string): string | null => {
 export const defaultProgression = (): ProgressionRecord => ({
   unlockedPathogens: ['bacterium'],
   bestByPathogen: {},
+  ultraMedals: [],
   achievements: [],
   gamesWon: 0,
   gamesPlayed: 0,
 });
+
+export const recordRunOutcome = (
+  prev: ProgressionRecord,
+  game: GameState,
+): { progression: ProgressionRecord; newlyUnlocked: string | null; earnedGoldMedal: boolean; isNewGoldMedal: boolean } => {
+  const existingMedals = Array.isArray(prev.ultraMedals) ? prev.ultraMedals : [];
+  if (game.status !== 'won') {
+    return {
+      progression: {
+        ...prev,
+        ultraMedals: existingMedals,
+        gamesPlayed: prev.gamesPlayed + 1,
+      },
+      newlyUnlocked: null,
+      earnedGoldMedal: false,
+      isNewGoldMedal: false,
+    };
+  }
+
+  const { score, stars } = calculateScore(game);
+  const nextUnlock = nextPathogenToUnlock(game.pathogenId);
+  const alreadyUnlocked = nextUnlock ? prev.unlockedPathogens.includes(nextUnlock) : true;
+  const existingBest = prev.bestByPathogen[game.pathogenId];
+  const earnedGoldMedal = game.difficulty === 'ultra';
+  const isNewGoldMedal = earnedGoldMedal && !existingMedals.includes(game.pathogenId);
+  const ultraMedals = isNewGoldMedal ? [...existingMedals, game.pathogenId] : existingMedals;
+
+  return {
+    progression: {
+      ...prev,
+      gamesPlayed: prev.gamesPlayed + 1,
+      gamesWon: prev.gamesWon + 1,
+      unlockedPathogens:
+        nextUnlock && !alreadyUnlocked ? [...prev.unlockedPathogens, nextUnlock] : prev.unlockedPathogens,
+      ultraMedals,
+      bestByPathogen: {
+        ...prev.bestByPathogen,
+        [game.pathogenId]:
+          !existingBest || score > existingBest.score
+            ? { stars, score, difficulty: game.difficulty, days: game.day }
+            : existingBest,
+      },
+    },
+    newlyUnlocked: nextUnlock && !alreadyUnlocked ? nextUnlock : null,
+    earnedGoldMedal,
+    isNewGoldMedal,
+  };
+};
 
 export const allTraitIds = traits.map((t) => t.id);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Logo } from './Logo';
 import { MapCanvas, type MapControls } from './MapCanvas';
-import { PathogenMark, SettingsMark } from './Glyphs';
+import { GoldMedalMark, PathogenMark, SettingsMark } from './Glyphs';
 import { EvolutionModal } from './EvolutionModal';
 import { WorldIntelModal } from './WorldIntelModal';
 import { soundscape } from './audio';
@@ -32,8 +32,8 @@ import {
   createGame,
   defaultProgression,
   devolveTrait,
-  nextPathogenToUnlock,
   plantPatientZero,
+  recordRunOutcome,
 } from '../sim/simulation';
 import type { Difficulty, GameEvent, GameState, MapBubble, ProgressionRecord } from '../sim/types';
 
@@ -110,7 +110,13 @@ export const App = () => {
     };
   });
   const [systemAppearance, setSystemAppearance] = useState<ResolvedAppearance>(readSystemAppearance);
-  const [progression, setProgression] = useState<ProgressionRecord>(() => readJson(progressKey, defaultProgression()));
+  const [progression, setProgression] = useState<ProgressionRecord>(() => {
+    const loaded = readJson(progressKey, defaultProgression());
+    return {
+      ...loaded,
+      ultraMedals: Array.isArray(loaded.ultraMedals) ? loaded.ultraMedals : [],
+    };
+  });
   const [game, setGame] = useState<GameState | null>(null);
   const [resume, setResume] = useState<GameState | null>(() => readSavedGame());
   const [pathogenId, setPathogenId] = useState('bacterium');
@@ -120,6 +126,7 @@ export const App = () => {
   const [modal, setModal] = useState<ModalKind>('none');
   const [mobileDrawer, setMobileDrawer] = useState<MobileDrawer>('none');
   const [newlyUnlocked, setNewlyUnlocked] = useState<string | null>(null);
+  const [medalNotice, setMedalNotice] = useState<{ earned: boolean; isNew: boolean }>({ earned: false, isNew: false });
   const [newsPopups, setNewsPopups] = useState<NewsPopup[]>([]);
 
   const mapControlsRef = useRef<MapControls | null>(null);
@@ -238,31 +245,18 @@ export const App = () => {
     localStorage.removeItem(saveKey);
     setResume(null);
 
-    if (game.status === 'won') {
-      const { score, stars } = calculateScore(game);
-      const nextUnlock = nextPathogenToUnlock(game.pathogenId);
-      setProgression((prev) => {
-        const alreadyUnlocked = prev.unlockedPathogens.includes(nextUnlock ?? '');
-        if (nextUnlock && !alreadyUnlocked) setNewlyUnlocked(nextUnlock);
-        const existingBest = prev.bestByPathogen[game.pathogenId];
-        return {
-          ...prev,
-          gamesPlayed: prev.gamesPlayed + 1,
-          gamesWon: prev.gamesWon + 1,
-          unlockedPathogens:
-            nextUnlock && !alreadyUnlocked ? [...prev.unlockedPathogens, nextUnlock] : prev.unlockedPathogens,
-          bestByPathogen: {
-            ...prev.bestByPathogen,
-            [game.pathogenId]:
-              !existingBest || score > existingBest.score
-                ? { stars, score, difficulty: game.difficulty, days: game.day }
-                : existingBest,
-          },
-        };
-      });
-    } else {
-      setProgression((prev) => ({ ...prev, gamesPlayed: prev.gamesPlayed + 1 }));
-    }
+    let nextUnlocked: string | null = null;
+    let earnedMedal = false;
+    let isNewMedal = false;
+    setProgression((prev) => {
+      const outcome = recordRunOutcome(prev, game);
+      nextUnlocked = outcome.newlyUnlocked;
+      earnedMedal = outcome.earnedGoldMedal;
+      isNewMedal = outcome.isNewGoldMedal;
+      return outcome.progression;
+    });
+    if (nextUnlocked) setNewlyUnlocked(nextUnlocked);
+    setMedalNotice({ earned: earnedMedal, isNew: isNewMedal });
   }, [game?.status]);
 
   useEffect(() => {
@@ -295,6 +289,7 @@ export const App = () => {
   const startNew = (): void => {
     soundscape.unlock();
     setNewlyUnlocked(null);
+    setMedalNotice({ earned: false, isNew: false });
     seenEventsRef.current.clear();
     setNewsPopups([]);
     const state = createGame(worldSeeds, pathogenId, difficulty, nextRunSeed(), 'pick', customName);
@@ -309,6 +304,7 @@ export const App = () => {
     soundscape.unlock();
     if (!resume) return;
     setNewlyUnlocked(null);
+    setMedalNotice({ earned: false, isNew: false });
     seenEventsRef.current = new Set(resume.events.map(eventKey));
     setNewsPopups([]);
     setGame({ ...resume, speed: resume.status === 'picking' ? 0 : 1 });
@@ -434,7 +430,11 @@ export const App = () => {
                 <h2 id="culture-title">Configure your outbreak</h2>
               </div>
               <span class="selection-count">
-                {progression.gamesWon > 0 ? `${progression.gamesWon} wins` : `${pathogens.length} strains`}
+                {(progression.ultraMedals?.length ?? 0) > 0
+                  ? `${progression.gamesWon} wins · ${progression.ultraMedals.length}/${pathogens.length} gold`
+                  : progression.gamesWon > 0
+                    ? `${progression.gamesWon} wins`
+                    : `${pathogens.length} strains`}
               </span>
             </div>
 
@@ -442,11 +442,12 @@ export const App = () => {
               {pathogens.map((item, index) => {
                 const unlocked = isUnlocked(item.id);
                 const best = progression.bestByPathogen[item.id];
+                const hasGoldMedal = (progression.ultraMedals ?? []).includes(item.id);
                 const itemColor = settings.theme !== 'verdant' || item.id === 'bacterium' ? themeMeta.accentHex : item.color;
                 return (
                   <button
                     key={item.id}
-                    class={`pathogen-card ${pathogenId === item.id ? 'chosen' : ''} ${!unlocked ? 'locked-strain' : ''}`}
+                    class={`pathogen-card ${pathogenId === item.id ? 'chosen' : ''} ${!unlocked ? 'locked-strain' : ''} ${hasGoldMedal ? 'gold-conquered' : ''}`}
                     onClick={() => setPathogenId(item.id)}
                     aria-pressed={pathogenId === item.id}
                     style={{ borderColor: pathogenId === item.id ? itemColor : undefined }}
@@ -462,7 +463,13 @@ export const App = () => {
                         {best ? '★'.repeat(best.stars) + '☆'.repeat(5 - best.stars) : item.signature}
                       </span>
                     </span>
-                    <span class="strain-index">0{index + 1}</span>
+                    {hasGoldMedal ? (
+                      <span class="gold-medal-badge" title="Gold Medal — Conquered in Ultra Mode" aria-label="Ultra Gold Medal">
+                        <GoldMedalMark />
+                      </span>
+                    ) : (
+                      <span class="strain-index">0{index + 1}</span>
+                    )}
                   </button>
                 );
               })}
@@ -477,8 +484,16 @@ export const App = () => {
                 }}
               />
               <div>
-                <strong>
-                  {pathogen.name} · {pathogen.classification}
+                <strong class="strain-note-title">
+                  <span>
+                    {pathogen.name} · {pathogen.classification}
+                  </span>
+                  {(progression.ultraMedals ?? []).includes(pathogen.id) && (
+                    <span class="strain-gold-tag">
+                      <GoldMedalMark />
+                      Ultra Gold Medal
+                    </span>
+                  )}
                 </strong>
                 <p>{chosenUnlocked ? pathogen.mechanicSummary : `Locked — ${pathogen.unlockRequirement} (or enable Sandbox in Preferences).`}</p>
               </div>
@@ -505,11 +520,11 @@ export const App = () => {
 
             <div class="difficulty-row">
               <span class="eyebrow">DIFFICULTY</span>
-              <div class="segmented">
-                {(['casual', 'normal', 'brutal'] as const).map((level) => (
+              <div class="segmented" role="group" aria-label="Difficulty mode">
+                {(['casual', 'normal', 'brutal', 'ultra'] as const).map((level) => (
                   <button
                     key={level}
-                    class={difficulty === level ? 'active' : ''}
+                    class={`${difficulty === level ? 'active' : ''} ${level === 'ultra' ? 'ultra-choice' : ''}`}
                     onClick={() => setDifficulty(level)}
                     aria-pressed={difficulty === level}
                   >
@@ -518,6 +533,11 @@ export const App = () => {
                 ))}
               </div>
             </div>
+            {difficulty === 'ultra' && (
+              <p class="ultra-warning">
+                Ultra Mode — Almost impossible: aggressive surveillance, rapid lockdowns &amp; cure speed. Beat a strain here to earn its Gold Medal.
+              </p>
+            )}
 
             <button class="primary-button begin-button" disabled={!chosenUnlocked} onClick={startNew}>
               <span>{chosenUnlocked ? en.play : 'Strain Locked'}</span>
@@ -564,7 +584,10 @@ export const App = () => {
       <header class="game-header">
         <Logo small />
         <div class="game-title-block">
-          <span class="run-label">{pathogen.name.toUpperCase()}</span>
+          <span class="run-label">
+            {pathogen.name.toUpperCase()}
+            {game.difficulty === 'ultra' ? ' · ULTRA MODE' : ''}
+          </span>
           <strong>{game.customName}</strong>
         </div>
 
@@ -1005,8 +1028,11 @@ export const App = () => {
         <EndModal
           game={game}
           newlyUnlocked={newlyUnlocked}
+          earnedGoldMedal={medalNotice.earned}
+          isNewGoldMedal={medalNotice.isNew}
           replay={() => {
             setNewlyUnlocked(null);
+            setMedalNotice({ earned: false, isNew: false });
             seenEventsRef.current.clear();
             setNewsPopups([]);
             setGame(createGame(worldSeeds, game.pathogenId, game.difficulty, nextRunSeed(), 'pick', game.customName));
@@ -1244,17 +1270,22 @@ const SettingRow = ({
 const EndModal = ({
   game,
   newlyUnlocked,
+  earnedGoldMedal,
+  isNewGoldMedal,
   replay,
   close,
 }: {
   game: GameState;
   newlyUnlocked: string | null;
+  earnedGoldMedal: boolean;
+  isNewGoldMedal: boolean;
   replay: () => void;
   close: () => void;
 }) => {
   const won = game.status === 'won';
   const { score, stars } = calculateScore(game);
   const percentage = Math.min(100, (game.totalInfected / Math.max(1, game.totalPopulation)) * 100);
+  const strainName = pathogenById(game.pathogenId).name;
   return (
     <div class="modal-backdrop">
       <section class={`end-modal ${won ? 'victory' : 'defeat'}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
@@ -1275,6 +1306,16 @@ const EndModal = ({
           <div class="end-rating" aria-label={`Rated ${stars} out of 5 stars, score ${score}`}>
             <div class="stars">{'★'.repeat(stars) + '☆'.repeat(5 - stars)}</div>
             <span>SCORE {score.toLocaleString('en-US')}</span>
+          </div>
+        )}
+
+        {won && earnedGoldMedal && (
+          <div class="gold-medal-banner" role="status">
+            <GoldMedalMark />
+            <div>
+              <strong>{isNewGoldMedal ? `Gold Medal Earned: ${strainName}` : `Ultra Gold Medal: ${strainName}`}</strong>
+              <span>Conquered {strainName} on Ultra Mode</span>
+            </div>
           </div>
         )}
 

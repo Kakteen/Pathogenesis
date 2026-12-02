@@ -8,10 +8,12 @@ import {
   canDevolveTrait,
   collectBubble,
   createGame,
+  defaultProgression,
   devolveTrait,
   evaluateOutcome,
   nextPathogenToUnlock,
   plantPatientZero,
+  recordRunOutcome,
 } from '../src/sim/simulation';
 import { worldSeeds } from '../src/map/world';
 import type { CountrySeed } from '../src/sim/types';
@@ -256,5 +258,57 @@ describe('Pathogenesis simulation', () => {
     state = advanceDays(state, 220);
     expect(state.totalDeaths).toBeGreaterThan(0);
     expect(state.status).not.toBe('won');
+  });
+
+  it('enforces Ultra Mode as dramatically harder than Brutal', () => {
+    let brutal = createGame(seeds, 'bacterium', 'brutal', 42, '356');
+    let ultra = createGame(seeds, 'bacterium', 'ultra', 42, '356');
+
+    expect(ultra.dna).toBeLessThan(brutal.dna);
+
+    brutal = buyTrait({ ...brutal, dna: 30 }, 'coughing');
+    ultra = buyTrait({ ...ultra, dna: 30 }, 'coughing');
+
+    brutal = advanceDays(brutal, 45);
+    ultra = advanceDays(ultra, 45);
+
+    expect(ultra.totalInfected).toBeLessThan(brutal.totalInfected);
+
+    const nanoBrutal = advanceDays(createGame(seeds, 'nano-swarm', 'brutal', 42, '356'), 45);
+    const nanoUltra = advanceDays(createGame(seeds, 'nano-swarm', 'ultra', 42, '356'), 45);
+
+    expect(nanoUltra.cure).toBeGreaterThan(nanoBrutal.cure);
+    expect(nanoUltra.awareness).toBeGreaterThan(nanoBrutal.awareness);
+  });
+
+  it('awards a Gold Medal only when beating a pathogen type in Ultra Mode', () => {
+    const startProg = defaultProgression();
+
+    const brutalWin = {
+      ...createGame(seeds, 'bacterium', 'brutal', 42, '356'),
+      status: 'won' as const,
+      day: 140,
+      cure: 25,
+    };
+    const afterBrutal = recordRunOutcome(startProg, brutalWin);
+    expect(afterBrutal.earnedGoldMedal).toBe(false);
+    expect(afterBrutal.progression.ultraMedals).toEqual([]);
+
+    const ultraWin = {
+      ...createGame(seeds, 'bacterium', 'ultra', 42, '356'),
+      status: 'won' as const,
+      day: 165,
+      cure: 48,
+    };
+    const afterUltra = recordRunOutcome(afterBrutal.progression, ultraWin);
+    expect(afterUltra.earnedGoldMedal).toBe(true);
+    expect(afterUltra.isNewGoldMedal).toBe(true);
+    expect(afterUltra.progression.ultraMedals).toEqual(['bacterium']);
+    expect(afterUltra.progression.unlockedPathogens).toContain('virus');
+
+    const repeatUltra = recordRunOutcome(afterUltra.progression, ultraWin);
+    expect(repeatUltra.earnedGoldMedal).toBe(true);
+    expect(repeatUltra.isNewGoldMedal).toBe(false);
+    expect(repeatUltra.progression.ultraMedals).toEqual(['bacterium']);
   });
 });

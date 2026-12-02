@@ -29,3 +29,12 @@ export const SettingsMark = () => (
     <path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="var(--panel)" /><circle cx="15" cy="17" r="2" fill="var(--panel)" />
   </svg>
 );
+
+export const GoldMedalMark = () => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+    <path d="M8 2.5h3.2l.8 4.4H9L8 2.5Zm8 0h-3.2l-.8 4.4H15l1-4.4Z" fill="#e05252" />
+    <circle cx="12" cy="14" r="6.8" fill="#f7c948" stroke="#ffe794" strokeWidth="1.2" />
+    <circle cx="12" cy="14" r="4.8" fill="#e2a81d" />
+    <path d="m12 10.6 1 2 2.2.3-1.6 1.5.4 2.2-2-1-2 1 .4-2.2-1.6-1.5 2.2-.3 1-2Z" fill="#fff3c4" />
+  </svg>
+);
