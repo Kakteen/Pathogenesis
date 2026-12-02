@@ -93,6 +93,17 @@ const readSavedGame = (): GameState | null => {
 const goalProgress = (state: GameState): number =>
   Math.min(100, (state.totalDeaths / Math.max(1, state.totalPopulation * 0.994)) * 100);
 
+const difficultyDescriptions: Record<Difficulty, string> = {
+  casual:
+    'Casual Mode — Forgiving: 14 starting DNA, rapid transmission, slow public awareness & relaxed cure research (1.0× score).',
+  normal:
+    'Normal Mode — Balanced: 14 starting DNA, steady transmission, alert surveillance & active global cure research (1.7× score).',
+  brutal:
+    'Brutal Mode — Unforgiving: 14 starting DNA, slower transmission, vigilant governments & aggressive cure funding (2.2× score).',
+  ultra:
+    'Ultra Mode — Near-impossible: 6 starting DNA, scarce DNA, mandatory genomic screening, rapid lockdowns & ruthless cure speed (4.5× score). Beat a strain here for its Gold Medal.',
+};
+
 const haptic = (settings: Settings, ms = 16): void => {
   if (settings.haptics && 'vibrate' in navigator) navigator.vibrate?.(ms);
 };
@@ -533,11 +544,9 @@ export const App = () => {
                 ))}
               </div>
             </div>
-            {difficulty === 'ultra' && (
-              <p class="ultra-warning">
-                Ultra Mode — Near-impossible: scarce DNA, mandatory genomic screening, rapid border shutdowns &amp; ruthless cure speed. Beat a strain here for its Gold Medal.
-              </p>
-            )}
+            <p class={`difficulty-note tone-${difficulty}`}>
+              {difficultyDescriptions[difficulty]}
+            </p>
 
             <button class="primary-button begin-button" disabled={!chosenUnlocked} onClick={startNew}>
               <span>{chosenUnlocked ? en.play : 'Strain Locked'}</span>
