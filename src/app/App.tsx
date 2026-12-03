@@ -402,47 +402,61 @@ export const App = () => {
 
   if (!game) {
     const chosenUnlocked = isUnlocked(pathogenId);
+    const medalCount = progression.ultraMedals?.length ?? 0;
     return (
       <main class="home-screen">
-        <div class="home-glow home-glow-a" />
-        <div class="home-glow home-glow-b" />
         <header class="home-top">
           <Logo small />
-          <button class="icon-button" onClick={() => setModal('preferences')} aria-label="Open preferences">
+          <button class="top-action-btn" onClick={() => setModal('preferences')} aria-label="Open preferences">
             <SettingsMark />
+            <span>Preferences</span>
           </button>
         </header>
 
         <div class="home-content">
           <div class="hero-copy">
-            <p class="eyebrow">
-              <span class="pulse-dot" /> BIOLOGICAL STRATEGY SIMULATION
-            </p>
+            <p class="dossier-kicker">Biological Strategy Simulation</p>
             <h1>
-              Design a life.
-              <br />
-              <span>Change the world.</span>
+              Design a life. <em>Change the world.</em>
             </h1>
             <p class="hero-description">
-              Select a pathogen, plant Patient Zero anywhere on Earth, evolve transmissions, symptoms, and resistances,
-              and outmaneuver humanity&apos;s global cure effort.
+              Select a pathogen lineage, plant Patient Zero anywhere on Earth, evolve transmissions, symptoms, and
+              resistances, and outmaneuver humanity&apos;s global containment and cure response.
             </p>
-            <div class="hero-meta">
-              <span>◷ &nbsp;Real-time 1× / 2× / 3×</span>
-              <span>⌖ &nbsp;Pick Patient Zero anywhere</span>
-              <span>◎ &nbsp;6 distinct pathogen strains</span>
-            </div>
+            <dl class="dossier-specs">
+              <div>
+                <dt>Simulation pace</dt>
+                <dd>1× / 2× / 3× real-time</dd>
+              </div>
+              <div>
+                <dt>Origin map</dt>
+                <dd>172 nations · custom or random start</dd>
+              </div>
+              <div>
+                <dt>Pathogen index</dt>
+                <dd>{pathogens.length} lineages · 4 difficulty tiers</dd>
+              </div>
+              {progression.gamesWon > 0 && (
+                <div>
+                  <dt>Lab record</dt>
+                  <dd>
+                    {progression.gamesWon} {progression.gamesWon === 1 ? 'victory' : 'victories'}
+                    {medalCount > 0 ? ` · ${medalCount}/${pathogens.length} Ultra gold` : ''}
+                  </dd>
+                </div>
+              )}
+            </dl>
           </div>
 
           <section class="culture-select" aria-labelledby="culture-title">
             <div class="select-heading">
               <div>
-                <p class="eyebrow">CHOOSE YOUR PATHOGEN</p>
+                <p class="dossier-kicker">Pathogen Registry</p>
                 <h2 id="culture-title">Configure your outbreak</h2>
               </div>
               <span class="selection-count">
-                {(progression.ultraMedals?.length ?? 0) > 0
-                  ? `${progression.gamesWon} wins · ${progression.ultraMedals.length}/${pathogens.length} gold`
+                {medalCount > 0
+                  ? `${progression.gamesWon} wins · ${medalCount}/${pathogens.length} gold`
                   : progression.gamesWon > 0
                     ? `${progression.gamesWon} wins`
                     : `${pathogens.length} strains`}
@@ -468,7 +482,7 @@ export const App = () => {
                     </span>
                     <span class="strain-copy">
                       <span class="strain-name">
-                        {item.name} {!unlocked && '🔒'}
+                        {item.name} {!unlocked && '· Locked'}
                       </span>
                       <span class="strain-kind">
                         {best ? '★'.repeat(best.stars) + '☆'.repeat(5 - best.stars) : item.signature}
@@ -487,32 +501,23 @@ export const App = () => {
             </div>
 
             <div class="strain-note">
-              <span
-                class="note-marker"
-                style={{
-                  backgroundColor:
-                    settings.theme !== 'verdant' || pathogen.id === 'bacterium' ? themeMeta.accentHex : pathogen.color,
-                }}
-              />
-              <div>
-                <strong class="strain-note-title">
-                  <span>
-                    {pathogen.name} · {pathogen.classification}
+              <strong class="strain-note-title">
+                <span>
+                  {pathogen.name} · {pathogen.descriptor}
+                </span>
+                {(progression.ultraMedals ?? []).includes(pathogen.id) && (
+                  <span class="strain-gold-tag">
+                    <GoldMedalMark />
+                    Ultra Gold Medal
                   </span>
-                  {(progression.ultraMedals ?? []).includes(pathogen.id) && (
-                    <span class="strain-gold-tag">
-                      <GoldMedalMark />
-                      Ultra Gold Medal
-                    </span>
-                  )}
-                </strong>
-                <p>{chosenUnlocked ? pathogen.mechanicSummary : `Locked — ${pathogen.unlockRequirement} (or enable Sandbox in Preferences).`}</p>
-              </div>
+                )}
+              </strong>
+              <p>{chosenUnlocked ? pathogen.mechanicSummary : `Locked — ${pathogen.unlockRequirement} (or enable Sandbox in Preferences).`}</p>
             </div>
 
             <div class="name-row">
-              <label for="strain-name-input" class="eyebrow">
-                STRAIN DESIGNATION
+              <label for="strain-name-input" class="field-label">
+                Strain designation
               </label>
               <div class="name-input-wrap">
                 <input
@@ -530,7 +535,7 @@ export const App = () => {
             </div>
 
             <div class="difficulty-row">
-              <span class="eyebrow">DIFFICULTY</span>
+              <span class="field-label">Difficulty</span>
               <div class="segmented" role="group" aria-label="Difficulty mode">
                 {(['casual', 'normal', 'brutal', 'ultra'] as const).map((level) => (
                   <button
@@ -562,8 +567,8 @@ export const App = () => {
         </div>
 
         <footer class="home-footer">
-          <span>PATHOGENESIS / BIOLOGICAL STRATEGY</span>
-          <span>TOUCH-FIRST · OFFLINE READY</span>
+          <span>Pathogenesis · Biological Strategy</span>
+          <span>Local Save · Offline Ready</span>
         </footer>
 
         {modal === 'preferences' && (
