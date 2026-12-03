@@ -46,6 +46,7 @@ type Settings = {
   haptics: boolean;
   colorblind: boolean;
   unlockAll: boolean;
+  pauseInEvolution: boolean;
   theme: ColorTheme;
   customColor: string;
   customAppearance: ThemeAppearance;
@@ -64,6 +65,7 @@ const defaultSettings: Settings = {
   haptics: true,
   colorblind: false,
   unlockAll: false,
+  pauseInEvolution: true,
   theme: 'verdant',
   customColor: DEFAULT_CUSTOM_COLOR,
   customAppearance: DEFAULT_CUSTOM_APPEARANCE,
@@ -190,6 +192,7 @@ export const App = () => {
 
   useEffect(() => {
     if (!game || game.status !== 'running' || game.speed === 0) return;
+    if (modal === 'evolution' && settings.pauseInEvolution) return;
     const interval = Math.round(1000 / Math.max(1, game.speed));
     const timer = window.setInterval(() => {
       setGame((current) => {
@@ -202,7 +205,7 @@ export const App = () => {
       });
     }, interval);
     return () => window.clearInterval(timer);
-  }, [game?.speed, game?.status]);
+  }, [game?.speed, game?.status, modal, settings.pauseInEvolution]);
 
   // Keyboard shortcuts for desktop convenience
   useEffect(() => {
@@ -389,7 +392,7 @@ export const App = () => {
     setCustomName(pickFunnyBioName(customName));
   };
 
-  const toggleSetting = (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll'): void =>
+  const toggleSetting = (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll' | 'pauseInEvolution'): void =>
     setSettings((current) => ({ ...current, [key]: !current[key] }));
 
   const activeColor = settings.colorblind
@@ -1098,7 +1101,7 @@ const PreferencesModal = ({
   themeMeta: ThemeDefinition;
   systemAppearance: ResolvedAppearance;
   close: () => void;
-  toggle: (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll') => void;
+  toggle: (key: 'muted' | 'music' | 'haptics' | 'colorblind' | 'unlockAll' | 'pauseInEvolution') => void;
   setTheme: (theme: ColorTheme) => void;
   setCustomColor: (hex: string) => void;
   setCustomAppearance: (appearance: ThemeAppearance) => void;
@@ -1250,6 +1253,7 @@ const PreferencesModal = ({
         <SettingRow label="Ambient tone" detail="Low laboratory background drone" active={settings.music} toggle={() => toggle('music')} />
         <SettingRow label="Colorblind palette" detail="High-contrast cyan infection overlay" active={settings.colorblind} toggle={() => toggle('colorblind')} />
         <SettingRow label="Haptic feedback" detail="Subtle vibration when popping bubbles" active={settings.haptics} toggle={() => toggle('haptics')} />
+        <SettingRow label="Pause simulation in Disease Lab" detail="Stop outbreak and cure progress while the upgrades menu is open" active={settings.pauseInEvolution} toggle={() => toggle('pauseInEvolution')} />
         <SettingRow label="Sandbox mode (Unlock all)" detail="Access all 6 pathogen strains immediately" active={settings.unlockAll} toggle={() => toggle('unlockAll')} />
         <button class="primary-button settings-done" onClick={close}>
           Done <span>↗</span>
