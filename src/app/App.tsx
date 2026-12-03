@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Logo } from './Logo';
 import { MapCanvas, type MapControls } from './MapCanvas';
-import { GoldMedalMark, PathogenMark, SettingsMark } from './Glyphs';
+import { GoldMedalMark, LockMark, PathogenMark, SettingsMark } from './Glyphs';
 import { EvolutionModal } from './EvolutionModal';
 import { WorldIntelModal } from './WorldIntelModal';
 import { soundscape } from './audio';
@@ -426,29 +426,6 @@ export const App = () => {
               Select a pathogen lineage, plant Patient Zero anywhere on Earth, evolve transmissions, symptoms, and
               resistances, and outmaneuver humanity&apos;s global containment and cure response.
             </p>
-            <dl class="dossier-specs">
-              <div>
-                <dt>Simulation pace</dt>
-                <dd>1× / 2× / 3× real-time</dd>
-              </div>
-              <div>
-                <dt>Origin map</dt>
-                <dd>172 nations · custom or random start</dd>
-              </div>
-              <div>
-                <dt>Pathogen index</dt>
-                <dd>{pathogens.length} lineages · 4 difficulty tiers</dd>
-              </div>
-              {progression.gamesWon > 0 && (
-                <div>
-                  <dt>Lab record</dt>
-                  <dd>
-                    {progression.gamesWon} {progression.gamesWon === 1 ? 'victory' : 'victories'}
-                    {medalCount > 0 ? ` · ${medalCount}/${pathogens.length} Ultra gold` : ''}
-                  </dd>
-                </div>
-              )}
-            </dl>
           </div>
 
           <section class="culture-select" aria-labelledby="culture-title">
@@ -484,9 +461,7 @@ export const App = () => {
                       <PathogenMark id={item.id} />
                     </span>
                     <span class="strain-copy">
-                      <span class="strain-name">
-                        {item.name} {!unlocked && '· Locked'}
-                      </span>
+                      <span class="strain-name">{item.name}</span>
                       <span class="strain-kind">
                         {best ? '★'.repeat(best.stars) + '☆'.repeat(5 - best.stars) : item.signature}
                       </span>
@@ -494,6 +469,10 @@ export const App = () => {
                     {hasGoldMedal ? (
                       <span class="gold-medal-badge" title="Gold Medal — Conquered in Ultra Mode" aria-label="Ultra Gold Medal">
                         <GoldMedalMark />
+                      </span>
+                    ) : !unlocked ? (
+                      <span class="strain-lock-badge" title={`Locked — ${item.unlockRequirement}`} aria-label="Locked">
+                        <LockMark />
                       </span>
                     ) : (
                       <span class="strain-index">0{index + 1}</span>
@@ -568,6 +547,30 @@ export const App = () => {
             )}
           </section>
         </div>
+
+        <dl class="dossier-specs">
+          <div>
+            <dt>Simulation pace</dt>
+            <dd>1× / 2× / 3× real-time</dd>
+          </div>
+          <div>
+            <dt>Origin map</dt>
+            <dd>172 nations · custom or random start</dd>
+          </div>
+          <div>
+            <dt>Pathogen index</dt>
+            <dd>{pathogens.length} lineages · 4 difficulty tiers</dd>
+          </div>
+          {progression.gamesWon > 0 && (
+            <div>
+              <dt>Lab record</dt>
+              <dd>
+                {progression.gamesWon} {progression.gamesWon === 1 ? 'victory' : 'victories'}
+                {medalCount > 0 ? ` · ${medalCount}/${pathogens.length} Ultra gold` : ''}
+              </dd>
+            </div>
+          )}
+        </dl>
 
         <footer class="home-footer">
           <span>Pathogenesis · Biological Strategy</span>

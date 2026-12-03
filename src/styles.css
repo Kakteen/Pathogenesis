@@ -146,21 +146,26 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
   line-height: 1.65;
 }
 .dossier-specs {
-  margin: 34px 0 0;
+  width: min(1320px, 100%);
+  flex: 0 0 auto;
+  margin: 0 auto;
   padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   border-top: 1px solid var(--line);
 }
 .dossier-specs > div {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 16px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+  padding: 14px 20px;
+  border-right: 1px solid var(--line);
 }
+.dossier-specs > div:first-child { padding-left: 0; }
+.dossier-specs > div:last-child { padding-right: 0; border-right: 0; }
 .dossier-specs dt {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
 }
 .dossier-specs dd {
@@ -169,7 +174,7 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: left;
 }
 
 .culture-select {
@@ -245,6 +250,18 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+.strain-lock-badge {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.strain-lock-badge svg { width: 13px; height: 13px; }
 .strain-note {
   display: grid;
   gap: 5px;
@@ -552,6 +569,18 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
   .hero-copy { max-width: none; padding: 4px 0 0; }
   .hero-copy h1 { font-size: clamp(38px, 7.5vw, 56px); }
   .culture-select { padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+  .dossier-specs { width: min(680px, 100%); display: block; }
+  .dossier-specs > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding: 10px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .dossier-specs > div:last-child { border-bottom: 0; }
+  .dossier-specs dd { text-align: right; }
   .game-layout { grid-template-columns: 188px minmax(0, 1fr); }
   .right-rail { display: none; }
   .map-legend { gap: 9px; }
@@ -569,8 +598,8 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
   .hero-copy { padding-top: 0; }
   .hero-copy h1 { margin: 12px 0 12px; font-size: clamp(34px, 10vw, 48px); }
   .hero-description { font-size: 13px; line-height: 1.55; }
-  .dossier-specs { margin-top: 18px; }
-  .dossier-specs > div { padding: 8px 0; }
+  .dossier-specs { margin-top: 4px; }
+  .dossier-specs > div { padding: 9px 0; }
   .dossier-specs dt, .dossier-specs dd { font-size: 11px; }
   .culture-select { padding: 18px 0 0; }
   .select-heading { margin-bottom: 12px; padding-bottom: 12px; }
@@ -741,7 +770,9 @@ button:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3p
 }
 
 /* --- Plague Inc.-inspired gameplay UI additions --- */
-.pathogen-card.locked-strain { opacity: .66; }
+.pathogen-card.locked-strain { background: color-mix(in srgb, var(--bg) 70%, var(--panel)); }
+.pathogen-card.locked-strain .strain-name { color: var(--muted); }
+.pathogen-card.locked-strain .strain-kind { color: var(--faint); }
 .name-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0 6px; }
 .name-input-wrap { display: flex; align-items: center; gap: 6px; }
 .name-input-wrap input {
